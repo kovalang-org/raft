@@ -1,0 +1,146 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft tracker/inflights.go; modified.
+
+import std
+
+// Inflight describes an in-flight MsgApp message.
+struct Inflight implements std::Equality {
+    // the index of the last entry inside the message
+    index: u64,
+    // the total byte size of the entries in the message
+    bytes: u64,
+}
+
+// Inflights limits the number of MsgApp (represented by the largest index
+// contained within) sent to followers but not yet acknowledged by them. Callers
+// use full() to check whether more messages can be sent, call add() whenever
+// they are sending a new append, and release "quota" via free_le() whenever an
+// ack is received.
+pub struct Inflights implements std::Equality {
+    // the starting index in the buffer
+    start: usize = 0,
+
+    // number of inflight messages in the buffer (Go: count)
+    n: usize = 0,
+    // number of inflight bytes
+    bytes: u64 = 0,
+
+    // the max number of inflight messages
+    size: usize,
+    // the max total byte size of inflight messages
+    max_bytes: u64 = 0,
+
+    // buffer is a ring buffer containing info about all in-flight messages.
+    buffer: List<Inflight>,
+}
+
+// new sets up an Inflights that allows up to size inflight messages, with the
+// total byte size up to max_bytes. If max_bytes is 0 then there is no byte size
+// limit. The max_bytes limit is soft, i.e. we accept a single message that
+// brings it from size < max_bytes to size >= max_bytes.
+pub fn Inflights.new(size: usize, max_bytes: u64) Inflights {
+    return Inflights{ size: size, max_bytes: max_bytes, buffer: List<Inflight>.new(), .. }
+}
+
+// add notifies the Inflights that a new message with the given index and byte
+// size is being dispatched. full() must be called prior to add() to verify that
+// there is room for one more message, and consecutive calls to add() must
+// provide a monotonic sequence of indexes.
+pub fn (ins: mut Inflights)->add(index: u64, bytes: u64) {
+    if ins.full() {
+        panic("cannot add into a Full inflights")
+    }
+    var next: usize = ins.start + ins.n
+    let size: usize = ins.size
+    if next >= size {
+        next -= size
+    }
+    if next >= ins.buffer.len() {
+        ins->grow()
+    }
+    ins.buffer[next] = Inflight{ index: index, bytes: bytes }
+    ins.n += 1
+    ins.bytes += bytes
+}
+
+// grow the inflight buffer by doubling up to inflights.size. We grow on demand
+// instead of preallocating to inflights.size to handle systems which have
+// thousands of Raft groups per process.
+fn (ins: mut Inflights)->grow() {
+    var new_size: usize = ins.buffer.len() * 2
+    if new_size == 0 {
+        new_size = 1
+    } else if new_size > ins.size {
+        new_size = ins.size
+    }
+    ins.buffer->reserve(new_size - ins.buffer.len())
+    for ins.buffer.len() < new_size {
+        ins.buffer->push(Inflight{ index: 0, bytes: 0 })
+    }
+}
+
+// free_le frees the inflights smaller or equal to the given `to` flight.
+pub fn (ins: mut Inflights)->free_le(to: u64) {
+    if ins.n == 0 || to < ins.buffer[ins.start].index {
+        // out of the left side of the window
+        return
+    }
+
+    var idx: usize = ins.start
+    var i: usize = 0
+    var bytes: u64 = 0
+    for i < ins.n {
+        if to < ins.buffer[idx].index {
+            // found the first large inflight
+            break
+        }
+        bytes += ins.buffer[idx].bytes
+
+        // increase index and maybe rotate
+        let size: usize = ins.size
+        idx += 1
+        if idx >= size {
+            idx -= size
+        }
+        i += 1
+    }
+    // free i inflights and set new start index
+    ins.n -= i
+    ins.bytes -= bytes
+    ins.start = idx
+    if ins.n == 0 {
+        // inflights is empty, reset the start index so that we don't grow the
+        // buffer unnecessarily.
+        ins.start = 0
+    }
+}
+
+// full returns true if no more messages can be sent at the moment.
+pub fn (ins: Inflights).full() bool {
+    return ins.n == ins.size || (ins.max_bytes != 0 && ins.bytes >= ins.max_bytes)
+}
+
+// count returns the number of inflight messages.
+pub fn (ins: Inflights).count() usize {
+    return ins.n
+}
+
+// reset frees all inflights.
+fn (ins: mut Inflights)->reset() {
+    ins.start = 0
+    ins.n = 0
+    ins.bytes = 0
+}

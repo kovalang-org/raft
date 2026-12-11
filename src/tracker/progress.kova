@@ -1,0 +1,312 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft tracker/progress.go; modified.
+
+import std
+import std::math
+
+// Progress represents a follower’s progress in the view of the leader. Leader
+// maintains progresses of all followers, and sends entries to the follower
+// based on its progress.
+//
+// NB(tbg): Progress is basically a state machine whose transitions are mostly
+// strewn around `raft`. Additionally, some fields are only used when in a
+// certain State. All of this isn't ideal.
+pub struct Progress implements std::Equality, std::Format {
+    // matched is the index up to which the follower's log is known to match
+    // the leader's. (Go: Match; `match` is a reserved word.)
+    pub matched: u64 = 0,
+    // next is the log index of the next entry to send to this follower. All
+    // entries with indices in (matched, next) interval are already in flight.
+    //
+    // Invariant: 0 <= matched < next.
+    // NB: it follows that next >= 1.
+    //
+    // In StateSnapshot, next == pending_snapshot + 1.
+    pub next: u64 = 0,
+
+    // sent_commit_index (Go: sentCommit) is the highest commit index in flight to the follower.
+    //
+    // Generally, it is monotonic, but con regress in some cases, e.g. when
+    // converting to `StateProbe` or when receiving a rejection from a follower.
+    //
+    // In StateSnapshot, sent_commit_index == pending_snapshot == next-1.
+    //
+    // Unexported in Go; `pub` here only so that other modules can write a
+    // Progress literal. Set it through sent_commit().
+    pub sent_commit_index: u64 = 0,
+
+    // state defines how the leader should interact with the follower.
+    //
+    // When in StateProbe, leader sends at most one replication message
+    // per heartbeat interval. It also probes actual progress of the follower.
+    //
+    // When in StateReplicate, leader optimistically increases next
+    // to the latest entry sent after sending replication message. This is
+    // an optimized state for fast replicating log entries to the follower.
+    //
+    // When in StateSnapshot, leader should have sent out snapshot
+    // before and stops sending any replication message.
+    pub state: StateType = StateType.Probe,
+
+    // pending_snapshot is used in StateSnapshot and tracks the last index of the
+    // leader at the time at which it realized a snapshot was necessary. This
+    // matches the index in the MsgSnap message emitted from raft.
+    //
+    // While there is a pending snapshot, replication to the follower is paused.
+    // The follower will transition back to StateReplicate if the leader
+    // receives an MsgAppResp from it that reconnects the follower to the
+    // leader's log (such an MsgAppResp is emitted when the follower applies a
+    // snapshot). It may be surprising that pending_snapshot is not taken into
+    // account here, but consider that complex systems may delegate the sending
+    // of snapshots to alternative datasources (i.e. not the leader). In such
+    // setups, it is difficult to manufacture a snapshot at a particular index
+    // requested by raft and the actual index may be ahead or behind. This
+    // should be okay, as long as the snapshot allows replication to resume.
+    //
+    // The follower will transition to StateProbe if ReportSnapshot is called on
+    // the leader; if SnapshotFinish is passed then pending_snapshot becomes the
+    // basis for the next attempt to append. In practice, the first mechanism is
+    // the one that is relevant in most cases. However, if this MsgAppResp is
+    // lost (fallible network) then the second mechanism ensures that in this
+    // case the follower does not erroneously remain in StateSnapshot.
+    pub pending_snapshot: u64 = 0,
+
+    // recent_active is true if the progress is recently active. Receiving any messages
+    // from the corresponding follower indicates the progress is active.
+    // recent_active can be reset to false after an election timeout.
+    // This is always true on the leader.
+    pub recent_active: bool = false,
+
+    // msg_app_flow_paused is used when the MsgApp flow to a node is throttled. This
+    // happens in StateProbe, or StateReplicate with saturated Inflights. In both
+    // cases, we need to continue sending MsgApp once in a while to guarantee
+    // progress, but we only do so when msg_app_flow_paused is false (it is reset on
+    // receiving a heartbeat response), to not overflow the receiver. See
+    // is_paused().
+    pub msg_app_flow_paused: bool = false,
+
+    // inflights is a sliding window for the inflight messages.
+    // Each inflight message contains one or more log entries.
+    // The max number of entries per message is defined in raft config as MaxSizePerMsg.
+    // Thus inflight effectively limits both the number of inflight messages
+    // and the bandwidth each Progress can use.
+    // When inflights is full, no more message should be sent.
+    // When a leader sends out a message, the index of the last
+    // entry should be added to inflights. The index MUST be added
+    // into inflights in order.
+    // When a leader receives a reply, the previous inflights should
+    // be freed by calling inflights.free_le with the index of the last
+    // received entry.
+    pub inflights: Inflights,
+
+    // is_learner is true if this progress is tracked for a learner.
+    pub is_learner: bool = false,
+}
+
+// reset_state moves the Progress into the specified State, resetting
+// msg_app_flow_paused, pending_snapshot, and inflights.
+pub fn (pr: mut Progress)->reset_state(state: StateType) {
+    pr.msg_app_flow_paused = false
+    pr.pending_snapshot = 0
+    pr.state = state
+    pr.inflights->reset()
+}
+
+// become_probe transitions into StateProbe. next is reset to matched+1 or,
+// optionally and if larger, the index of the pending snapshot.
+pub fn (pr: mut Progress)->become_probe() {
+    // If the original state is StateSnapshot, progress knows that
+    // the pending snapshot has been sent to this peer successfully, then
+    // probes from pending_snapshot + 1.
+    if pr.state == StateType.Snapshot {
+        let pending_snapshot: u64 = pr.pending_snapshot
+        pr->reset_state(StateType.Probe)
+        pr.next = math::max(pr.matched + 1, pending_snapshot + 1)
+    } else {
+        pr->reset_state(StateType.Probe)
+        pr.next = pr.matched + 1
+    }
+    pr.sent_commit_index = math::min(pr.sent_commit_index, pr.next -% 1)
+}
+
+// become_replicate transitions into StateReplicate, resetting next to matched+1.
+pub fn (pr: mut Progress)->become_replicate() {
+    pr->reset_state(StateType.Replicate)
+    pr.next = pr.matched + 1
+}
+
+// become_snapshot moves the Progress to StateSnapshot with the specified pending
+// snapshot index.
+pub fn (pr: mut Progress)->become_snapshot(snapshoti: u64) {
+    pr->reset_state(StateType.Snapshot)
+    pr.pending_snapshot = snapshoti
+    pr.next = snapshoti + 1
+    pr.sent_commit_index = snapshoti
+}
+
+// sent_entries updates the progress on the given number of consecutive entries
+// being sent in a MsgApp, with the given total bytes size, appended at log
+// indices >= pr.next.
+//
+// Must be used with StateProbe or StateReplicate.
+pub fn (pr: mut Progress)->sent_entries(entries: usize, bytes: u64) {
+    match pr.state {
+        StateType.Replicate => {
+            if entries > 0 {
+                pr.next += u64(entries)
+                pr.inflights->add(pr.next - 1, bytes)
+            }
+            // If this message overflows the in-flights tracker, or it was already full,
+            // consider this message being a probe, so that the flow is paused.
+            pr.msg_app_flow_paused = pr.inflights.full()
+        }
+        StateType.Probe => {
+            // TODO(pavelkalinnikov): this condition captures the previous behaviour,
+            // but we should set msg_app_flow_paused unconditionally for simplicity, because any
+            // MsgApp in StateProbe is a probe, not only non-empty ones.
+            if entries > 0 {
+                pr.msg_app_flow_paused = true
+            }
+        }
+        StateType.Snapshot => panic("sending append in unhandled state ${pr.state}")
+    }
+}
+
+// can_bump_commit returns true if sending the given commit index can potentially
+// advance the follower's commit index.
+pub fn (pr: Progress).can_bump_commit(index: u64) bool {
+    // Sending the given commit index may bump the follower's commit index up to
+    // next-1 in normal operation, or higher in some rare cases. Allow sending a
+    // commit index eagerly only if we haven't already sent one that bumps the
+    // follower's commit all the way to next-1.
+    return index > pr.sent_commit_index && pr.sent_commit_index < pr.next -% 1
+}
+
+// sent_commit updates the sent_commit_index.
+pub fn (pr: mut Progress)->sent_commit(commit: u64) {
+    pr.sent_commit_index = commit
+}
+
+// maybe_update is called when an MsgAppResp arrives from the follower, with the
+// index acked by it. The method returns false if the given n index comes from
+// an outdated message. Otherwise it updates the progress and returns true.
+pub fn (pr: mut Progress)->maybe_update(n: u64) bool {
+    if n <= pr.matched {
+        return false
+    }
+    pr.matched = n
+    // invariant: matched < next
+    pr.next = math::max(pr.next, n + 1)
+    pr.msg_app_flow_paused = false
+    return true
+}
+
+// maybe_decr_to adjusts the Progress to the receipt of a MsgApp rejection. The
+// arguments are the index of the append message rejected by the follower, and
+// the hint that we want to decrease to.
+//
+// Rejections can happen spuriously as messages are sent out of order or
+// duplicated. In such cases, the rejection pertains to an index that the
+// Progress already knows were previously acknowledged, and false is returned
+// without changing the Progress.
+//
+// If the rejection is genuine, next is lowered sensibly, and the Progress is
+// cleared for sending log entries.
+pub fn (pr: mut Progress)->maybe_decr_to(rejected: u64, match_hint: u64) bool {
+    if pr.state == StateType.Replicate {
+        // The rejection must be stale if the progress has matched and "rejected"
+        // is smaller than "match".
+        if rejected <= pr.matched {
+            return false
+        }
+        // Directly decrease next to match + 1.
+        //
+        // TODO(tbg): why not use match_hint if it's larger?
+        pr.next = pr.matched + 1
+        // Regress the sent_commit_index since it unlikely has been applied.
+        pr.sent_commit_index = math::min(pr.sent_commit_index, pr.next -% 1)
+        return true
+    }
+
+    // The rejection must be stale if "rejected" does not match next - 1. This
+    // is because non-replicating followers are probed one entry at a time.
+    // The check is a best effort assuming message reordering is rare.
+    if pr.next -% 1 != rejected {
+        return false
+    }
+
+    pr.next = math::max(math::min(rejected, match_hint + 1), pr.matched + 1)
+    // Regress the sent_commit_index since it unlikely has been applied.
+    pr.sent_commit_index = math::min(pr.sent_commit_index, pr.next -% 1)
+    pr.msg_app_flow_paused = false
+    return true
+}
+
+// is_paused returns whether sending log entries to this node has been throttled.
+// This is done when a node has rejected recent MsgApps, is currently waiting
+// for a snapshot, or has reached the MaxInflightMsgs limit. In normal
+// operation, this is false. A throttled node will be contacted less frequently
+// until it has reached a state in which it's able to accept a steady stream of
+// log entries again.
+pub fn (pr: Progress).is_paused() bool {
+    match pr.state {
+        StateType.Probe => return pr.msg_app_flow_paused
+        StateType.Replicate => return pr.msg_app_flow_paused
+        StateType.Snapshot => return true
+    }
+}
+
+pub fn (pr: Progress).format(out: mut String) {
+    out->append("${pr.state} match=${pr.matched} next=${pr.next}")
+    if pr.is_learner {
+        out->append(" learner")
+    }
+    if pr.is_paused() {
+        out->append(" paused")
+    }
+    if pr.pending_snapshot > 0 {
+        out->append(" pendingSnap=${pr.pending_snapshot}")
+    }
+    if !pr.recent_active {
+        out->append(" inactive")
+    }
+    let n: usize = pr.inflights.count()
+    if n > 0 {
+        out->append(" inflight=${n}")
+        if pr.inflights.full() {
+            out->append("[full]")
+        }
+    }
+}
+
+// ProgressMap is a map of Progress by peer ID.
+pub type ProgressMap = Map<u64, Progress>
+
+// progress_map_string prints the ProgressMap in sorted key order, one Progress
+// per line. (Go: ProgressMap.String.)
+pub fn progress_map_string(m: ProgressMap) String {
+    var ids = List<u64>.new()
+    ids->reserve(m.len())
+    for e in m.entries() {
+        ids->push(e.key)
+    }
+    ids->sort()
+    var buf = ""
+    for id in ids {
+        buf->append("${id}: ${m.at(id)}\n")
+    }
+    return buf
+}

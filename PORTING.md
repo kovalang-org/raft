@@ -52,6 +52,22 @@ raftpb:
 
 tracker:
 
+- `StateProbe`, `StateReplicate`, `StateSnapshot` → `StateType.Probe`, `.Replicate`, `.Snapshot`; `${st}` prints Go's names.
+- `Progress.Match` → `matched` (`match` is a reserved word).
+- A field beside a method of the same name (`Inflights.count` / `Count()`, `Progress.sentCommit` / `SentCommit(c)`) → the field renamed (`n`, `sent_commit_index`): Kova allows only one of the two names.
+- `Progress.sentCommit` (unexported) → `pub sent_commit_index`: a literal in another module needs every field visible, even one `..` fills, and confchange and raft write `Progress` literals.
+- `Progress.Inflights *Inflights` → `inflights: Inflights`, owned; `Inflights.Clone()` → the generated `.clone()`; a test's nil `Inflights` → `Inflights.new(…)`.
+- `NewInflights`, `MakeProgressTracker` → `Inflights.new`, `ProgressTracker.new`; `int` sizes and counts → `usize`.
+- `ProgressMap map[uint64]*Progress` → `type ProgressMap = Map<u64, Progress>`: values, changed in place through `->at(id)`, `->get(id)`; its `String` → `progress_map_string(m)` (`${m}` prints Kova's `Map` text instead).
+- `Config.Learners`, `LearnersNext` (`map[uint64]struct{}`, nil when empty) → `Set<u64>`, so `Config`'s text shows them when non-empty; `Config{}` → `Config.new()`.
+- `Config.Clone()` (copies all but `AutoLeave`) → the generated `.clone()`, which copies it too. confchange's `checkAndCopy` gets the same result (`EnterJoint`, `LeaveJoint` set it; `Simple` refuses a joint config, and a non-joint one has it false); `getStatus` clears it after cloning, as Go's `Status.Config` never shows it.
+- `ProgressTracker` embeds `Config` → field `config`: `p.Voters` → `p.config.voters`.
+- `Visit(func(id, pr))` → `visit() List<u64>`, the IDs sorted: `for id in trk.visit() { let pr: mut Progress = mut trk.progress->at(id) … }`. Upstream's callbacks change the progress and the rest of the raft state; a callback (reads its captures only) or an iterator over the tracker (holds it while the loop runs) can't. Go's stack buffer for up to 7 IDs → a `List`.
+- `TallyVotes() (granted, rejected int, _ VoteResult)` → `tally_votes() Tally`, a struct of the three.
+- `pr.Next-1` → `pr.next -% 1`: Go wraps, and `TestProgressMaybeDecr` has `Next` 0.
+- `IsPaused`'s and `SentEntries`' panic on a state outside the enum → none (closed enum); `SentEntries` in `StateSnapshot` still panics.
+- `TestInflightsFull`'s subtests, each ending in a panicking `Add` (`recover`) → one `panics` test per case, `TestInflightsFull/<case>`.
+
 confchange:
 
 raft (root):
@@ -76,7 +92,7 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 | raft | 4442 | 4 | 7517 | 0 |
 | raftpb | 1352 | 602 | 185 | 151 |
 | quorum | 274 | 270 | 404 | 424 |
-| tracker | 664 | 1 | 396 | 0 |
+| tracker | 664 | 637 | 396 | 463 |
 | confchange | 502 | 2 | 342 | 0 |
 | rafttest | 1304 | 2 | 0 | 0 |
 | datadriven (cockroachdb/datadriven, not upstream) | – | 619 | – | 150 |

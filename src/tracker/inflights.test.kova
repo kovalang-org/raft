@@ -1,0 +1,285 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft tracker/inflights_test.go; modified.
+
+import std::testing
+
+test "TestInflightsAdd" {
+    // no rotating case
+    var ins = Inflights{
+        size: 10,
+        buffer: List<Inflight>.filled(10, Inflight{ index: 0, bytes: 0 }),
+        ..
+    }
+
+    for i in 0..<5 {
+        ins->add(u64(i), u64(100 + i))
+    }
+
+    let want_in = Inflights{
+        start: 0,
+        n: 5,
+        bytes: 510,
+        size: 10,
+        buffer: inflights_buffer(
+            // in flight: buffer[0, 5)
+            [0, 1, 2, 3, 4, 0, 0, 0, 0, 0],
+            [100, 101, 102, 103, 104, 0, 0, 0, 0, 0],
+        ),
+        ..
+    }
+    testing::expect_eq(ins, want_in)
+
+    for i in 5..<10 {
+        ins->add(u64(i), u64(100 + i))
+    }
+
+    let want_in2 = Inflights{
+        start: 0,
+        n: 10,
+        bytes: 1045,
+        size: 10,
+        buffer: inflights_buffer(
+            // in flight: buffer[0, 10)
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            [100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
+        ),
+        ..
+    }
+    testing::expect_eq(ins, want_in2)
+
+    // rotating case
+    var in2 = Inflights{
+        start: 5,
+        size: 10,
+        buffer: List<Inflight>.filled(10, Inflight{ index: 0, bytes: 0 }),
+        ..
+    }
+
+    for i in 0..<5 {
+        in2->add(u64(i), u64(100 + i))
+    }
+
+    let want_in21 = Inflights{
+        start: 5,
+        n: 5,
+        bytes: 510,
+        size: 10,
+        buffer: inflights_buffer(
+            // in flight: buffer[5, 10)
+            [0, 0, 0, 0, 0, 0, 1, 2, 3, 4],
+            [0, 0, 0, 0, 0, 100, 101, 102, 103, 104],
+        ),
+        ..
+    }
+    testing::expect_eq(in2, want_in21)
+
+    for i in 5..<10 {
+        in2->add(u64(i), u64(100 + i))
+    }
+
+    let want_in22 = Inflights{
+        start: 5,
+        n: 10,
+        bytes: 1045,
+        size: 10,
+        buffer: inflights_buffer(
+            // in flight: buffer[5, 10), then buffer[0, 5)
+            [5, 6, 7, 8, 9, 0, 1, 2, 3, 4],
+            [105, 106, 107, 108, 109, 100, 101, 102, 103, 104],
+        ),
+        ..
+    }
+    testing::expect_eq(in2, want_in22)
+}
+
+test "TestInflightFreeTo" {
+    // no rotating case
+    var ins = Inflights.new(10, 0)
+    for i in 0..<10 {
+        ins->add(u64(i), u64(100 + i))
+    }
+
+    ins->free_le(0)
+
+    let want_in0 = Inflights{
+        start: 1,
+        n: 9,
+        bytes: 945,
+        size: 10,
+        buffer: inflights_buffer(
+            // in flight: buffer[1, 10)
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            [100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
+        ),
+        ..
+    }
+    testing::expect_eq(ins, want_in0)
+
+    ins->free_le(4)
+
+    let want_in = Inflights{
+        start: 5,
+        n: 5,
+        bytes: 535,
+        size: 10,
+        buffer: inflights_buffer(
+            // in flight: buffer[5, 10)
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            [100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
+        ),
+        ..
+    }
+    testing::expect_eq(ins, want_in)
+
+    ins->free_le(8)
+
+    let want_in2 = Inflights{
+        start: 9,
+        n: 1,
+        bytes: 109,
+        size: 10,
+        buffer: inflights_buffer(
+            // in flight: buffer[9, 10)
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            [100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
+        ),
+        ..
+    }
+    testing::expect_eq(ins, want_in2)
+
+    // rotating case
+    for i in 10..<15 {
+        ins->add(u64(i), u64(100 + i))
+    }
+
+    ins->free_le(12)
+
+    let want_in3 = Inflights{
+        start: 3,
+        n: 2,
+        bytes: 227,
+        size: 10,
+        buffer: inflights_buffer(
+            // in flight: buffer[3, 5)
+            [10, 11, 12, 13, 14, 5, 6, 7, 8, 9],
+            [110, 111, 112, 113, 114, 105, 106, 107, 108, 109],
+        ),
+        ..
+    }
+    testing::expect_eq(ins, want_in3)
+
+    ins->free_le(14)
+
+    let want_in4 = Inflights{
+        start: 0,
+        n: 0,
+        size: 10,
+        buffer: inflights_buffer(
+            // none in flight; start back at 0
+            [10, 11, 12, 13, 14, 5, 6, 7, 8, 9],
+            [110, 111, 112, 113, 114, 105, 106, 107, 108, 109],
+        ),
+        ..
+    }
+    testing::expect_eq(ins, want_in4)
+}
+
+// Go's TestInflightsFull runs each case as a subtest that ends in a panicking
+// add(); a panic can't be caught, so each case is its own test.
+fn inflights_full(size: usize, max_bytes: u64, full_at: usize, free_le: u64, again_at: usize) {
+    var ins = Inflights.new(size, max_bytes)
+
+    ins->add_until_full(0, full_at)
+    ins->free_le(free_le)
+    ins->add_until_full(full_at, again_at)
+
+    ins->add(100, 1024)
+    panic("add() did not panic")
+}
+
+fn (ins: mut Inflights)->add_until_full(begin: usize, end: usize) {
+    for i in begin..<end {
+        if ins.full() {
+            panic("full at ${i}, want ${end}")
+        }
+        ins->add(u64(i), u64(100 + i))
+    }
+    if !ins.full() {
+        panic("not full at ${end}")
+    }
+}
+
+test "TestInflightsFull/always-full" panics "cannot add into a Full inflights" {
+    inflights_full(0, 0, 0, 0, 0)
+}
+
+test "TestInflightsFull/single-entry" panics "cannot add into a Full inflights" {
+    inflights_full(1, 0, 1, 1, 2)
+}
+
+test "TestInflightsFull/single-entry-overflow" panics "cannot add into a Full inflights" {
+    inflights_full(1, 10, 1, 1, 2)
+}
+
+test "TestInflightsFull/multi-entry" panics "cannot add into a Full inflights" {
+    inflights_full(15, 0, 15, 6, 22)
+}
+
+test "TestInflightsFull/slight-overflow" panics "cannot add into a Full inflights" {
+    inflights_full(8, 400, 4, 2, 7)
+}
+
+test "TestInflightsFull/exact-max-bytes" panics "cannot add into a Full inflights" {
+    inflights_full(8, 406, 4, 3, 8)
+}
+
+test "TestInflightsFull/larger-overflow" panics "cannot add into a Full inflights" {
+    inflights_full(15, 408, 5, 1, 6)
+}
+
+test "TestInflightsReset" {
+    var ins = Inflights.new(10, 1000)
+    // Imitate a semi-realistic flow during which the inflight tracker is
+    // periodically reset to empty. Byte usage must not "leak" across resets.
+    var index: u64 = 0
+    for _ in 0..<100 {
+        ins->reset()
+        // Add 5 messages. They should not max out the limit yet.
+        for _ in 0..<5 {
+            testing::expect(!ins.full())
+            index += 1
+            ins->add(index, 16)
+        }
+        // Ack all but last 2 indices.
+        ins->free_le(index - 2)
+        testing::expect(!ins.full())
+        testing::expect_eq(ins.count(), 2)
+    }
+    ins->free_le(index)
+    testing::expect_eq(ins.count(), 0)
+}
+
+fn inflights_buffer(indices: []u64, sizes: []u64) List<Inflight> {
+    if indices.len() != sizes.len() {
+        panic("len(indices) != len(sizes)")
+    }
+    var buffer = List<Inflight>.new()
+    buffer->reserve(indices.len())
+    for i, x in indices {
+        buffer->push(Inflight{ index: x, bytes: sizes[i] })
+    }
+    return buffer
+}
