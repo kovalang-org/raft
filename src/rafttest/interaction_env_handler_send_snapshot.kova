@@ -26,7 +26,8 @@ fn (env: mut InteractionEnv)->handle_send_snapshot(d: datadriven::TestData) !Env
     try env->send_snapshot(idxs[0], idxs[1])
 }
 
-// SendSnapshot sends a snapshot.
+// Prints and queues on `messages` a `MsgSnap` from the node at `from_idx` to
+// the one at `to_idx`, holding the last of the sender's `history`.
 pub fn (env: mut InteractionEnv)->send_snapshot(from_idx: usize, to_idx: usize) !EnvError {
     let snap: raftpb::Snapshot!raft::StorageError = (
         env.nodes[from_idx].raw_node

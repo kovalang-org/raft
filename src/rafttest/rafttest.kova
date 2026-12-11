@@ -14,7 +14,4 @@
 //
 // Ported to Kova from etcd-io/raft rafttest/doc.go; modified.
 //
-// Package rafttest provides functional tests for etcd's raft implementation:
-// the interaction environment that runs the root package's scenario files
-// (`testdata/`, here because a root test importing this module would be an
-// import cycle).
+// Functional tests of `raft`: `InteractionEnv` runs its scenario files (`testdata/`).

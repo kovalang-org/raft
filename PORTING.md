@@ -170,11 +170,14 @@ rafttest:
 
 - `InteractionOpts` → none: `OnConfig` has no caller upstream, and `SetRandomizedElectionTimeout` is `rn->set_randomized_election_timeout`, public; `NewInteractionEnv(opts)` → `InteractionEnv.new()`.
 - `RedirectLogger` (the nodes' `raft.Logger`, writing into the output as they log) → `RedirectLogger{ builder, lvl }`, the output only: each node logs into its own `raft::Logger` (Debug and up) and the env moves those lines into the output, filtered by `lvl`, before each write and at the end of each command (`flush_logs`). One node runs at a time, so upstream's order holds. `Lvl int` → `raft::LogLevel`.
+- `RedirectLogger`'s embedded `strings.Builder`, its `Write`/`WriteByte`/`WriteRune`/`WriteString` silenced under `NONE` → the field `builder` and `write_string`, the one write the env uses.
+- `raftConfigStub()`, which leaves `Storage` unset → `raft_config_stub()` with an empty `SnapOverrideStorage` that `add_nodes` replaces: a `Config`'s storage can't be absent.
 - `withIndent(func())` → `begin_indent()` / `end_indent(orig)` around the call; errors are returned after `end_indent`.
 - `Node` (embedding `*RawNode` and `Storage`, holding `*Config` and `History`) → `Node{ raw_node, id, election_tick, heartbeat_tick, async_storage_writes, append_work, apply_work }`: the config moves into the node, so the fields the env reads are copied out; the storage is `raw_node->storage()`.
 - `Storage` (interface) + `snapOverrideStorage` (its `Snapshot` a closure over the node's `History`) → `SnapOverrideStorage{ storage: MemoryStorage, history }`, implementing `raft::Storage` (its `snapshot()` the last of `history`) plus `set_hard_state`, `apply_snapshot`, `compact`, `append`.
 - `add-nodes content=…` → the snapshot's data, as its doc says; Go's `arg.Scan` can't fill a `[]byte`, so there it fails the test (no scenario uses it).
 - Handlers' `error` → `!EnvError{ text }`, the text Go prints; `t.Fatal` on bad arguments → `panic`. `stabilize log-level=…`'s `defer` → the old level restored on every path out.
+- Handlers and methods whose `error` is always `nil` (`Status`, `Tick`, `transferLeadership`, the handlers of `deliver-msgs`, `forget-leader`, `raft-state`, `set-randomized-election-timeout`) → no error.
 - `splitMsgs(msgs, to, typ, drop) (toMsgs, rmdr)` → `env->split_msgs(to, typ, drop)`, moving the matches out of `env.messages`; stabilize's peek → `split_msgs_takes(msg, …)` over `env.messages`. Message type `-1` (all) → `null`; `MessageType_value[s]` → `message_type_value(s)`.
 
 ## Not ported
@@ -202,7 +205,7 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 | raftpb | 1352 | 1006 | 151 | 516 |
 | tracker | 664 | 640 | 396 | 463 |
 | confchange | 502 | 535 | 342 | 347 |
-| raft | 4161 | 4730 | 8420 | 9732 |
-| rafttest | 1304 | 1291 | 0 | 129 |
-| total | 8257 | 8472 | 9713 | 11611 |
+| raft | 4161 | 4013 | 8420 | 8554 |
+| rafttest | 1304 | 1070 | 0 | 124 |
+| total | 8257 | 7534 | 9713 | 10428 |
 | datadriven (cockroachdb/datadriven, not upstream) | – | 588 | – | 147 |

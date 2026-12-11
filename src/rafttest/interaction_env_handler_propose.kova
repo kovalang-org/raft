@@ -25,7 +25,6 @@ fn (env: mut InteractionEnv)->handle_propose(d: datadriven::TestData) !EnvError 
     try env->propose(idx, d.cmd_args[1].key)
 }
 
-// Propose a regular entry.
 pub fn (env: mut InteractionEnv)->propose(idx: usize, data: []u8) !EnvError {
     let r: !raft::StepError = env.nodes[idx].raw_node->propose(data)
     if r.error != null {

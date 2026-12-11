@@ -26,7 +26,6 @@ fn (env: mut InteractionEnv)->handle_tick_heartbeat(d: datadriven::TestData) {
     env->tick(idx, env.nodes[idx].heartbeat_tick)
 }
 
-// Tick the node at the given index the given number of times.
 pub fn (env: mut InteractionEnv)->tick(idx: usize, num: i64) {
     for _ in 0..<num {
         env.nodes[idx].raw_node->tick()

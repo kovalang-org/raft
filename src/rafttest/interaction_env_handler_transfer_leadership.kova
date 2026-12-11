@@ -28,7 +28,6 @@ fn (env: mut InteractionEnv)->handle_transfer_leadership(d: datadriven::TestData
     env->transfer_leadership(from, to)
 }
 
-// Initiate leadership transfer.
 fn (env: mut InteractionEnv)->transfer_leadership(from: u64, to: u64) {
     let from_idx: usize = usize(from - 1)
     env.nodes[from_idx].raw_node->transfer_leader(to)

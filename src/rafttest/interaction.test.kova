@@ -18,12 +18,6 @@ import raft::datadriven
 import std
 import std::testing
 
-// Go's one test walking testdata/ is one test per file here, named as Go's subtests.
-//
-// NB: if this test fails, run `DATADRIVEN_REWRITE=1 tools/kova test src/rafttest` and
-// inspect the diff. Only commit the changes if you understand what caused them and if
-// they are desired.
-
 const TESTDATA_FILES: [28]String = [
     "async_storage_writes.txt",
     "async_storage_writes_append_aba_race.txt",

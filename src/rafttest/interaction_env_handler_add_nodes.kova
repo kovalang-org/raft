@@ -33,8 +33,6 @@ fn (env: mut InteractionEnv)->handle_add_nodes(d: datadriven::TestData) !EnvErro
                     snap.metadata.index = idx
                     cfg.applied = snap.metadata.get_index()
                 }
-                // Go's arg.Scan can't fill a []byte, so there `content` fails the test
-                // (PORTING.md).
                 "content" => snap.data = List<u8>.from(arg.scan_string(i))
                 "async-storage-writes" => cfg.async_storage_writes = arg.scan_bool(i)
                 "prevote" => cfg.pre_vote = arg.scan_bool(i)
@@ -62,14 +60,16 @@ fn (env: mut InteractionEnv)->handle_add_nodes(d: datadriven::TestData) !EnvErro
     try env->add_nodes(n, cfg, snap)
 }
 
-// The storage of a Node: a MemoryStorage whose Snapshot is the node's most
-// recent one. Go's snapOverrideStorage, whose override reads the node's
-// History; the history lives here, as the node owns its storage.
+// A node's storage: `storage`, but `snapshot()` is the last of `history`.
 pub struct SnapOverrideStorage implements raft::Storage {
     pub storage: raft::MemoryStorage,
+    // The node's snapshots, oldest first: the one it started from, then one per
+    // applied entry, its data the previous one's plus the entry's (a conf
+    // change's context).
     pub history: List<raftpb::Snapshot>,
 }
 
+// Empty; `snapshot()` panics until a snapshot is pushed onto `history`.
 pub fn SnapOverrideStorage.new() SnapOverrideStorage {
     return SnapOverrideStorage{
         storage: raft::MemoryStorage.new(),
@@ -101,17 +101,9 @@ pub fn (s: SnapOverrideStorage).first_index() u64!raft::StorageError {
     return try s.storage.first_index()
 }
 
-// When you ask for a snapshot, you get the most recent snapshot.
-//
-// TODO(tbg): this is sort of clunky, but MemoryStorage itself will
-// give you some fixed snapshot and also the snapshot changes
-// whenever you compact the logs and vice versa, so it's all a bit
-// awkward to use.
 pub fn (s: SnapOverrideStorage).snapshot() raftpb::Snapshot!raft::StorageError {
     return s.history[s.history.len() - 1].clone()
 }
-
-// Go's rafttest.Storage methods beyond raft.Storage.
 
 pub fn (s: mut SnapOverrideStorage)->set_hard_state(st: raftpb::HardState) !raft::StorageError {
     try s.storage->set_hard_state(st)
@@ -129,8 +121,9 @@ pub fn (s: mut SnapOverrideStorage)->append(ents: []raftpb::Entry) !raft::Storag
     try s.storage->append(ents)
 }
 
-// AddNodes adds n new nodes initialized from the given snapshot (which may be
-// empty), and using the cfg as template. They will be assigned consecutive IDs.
+// Adds `n` nodes with the next IDs, each with a copy of `cfg` (its `id`,
+// `storage` and `logger` replaced) and starting from `snap`, which may be
+// empty; a nonempty `snap` needs an index above 1, and its term becomes 1.
 pub fn (env: mut InteractionEnv)->add_nodes(
     n: i64,
     cfg: raft::Config<SnapOverrideStorage>,
@@ -143,8 +136,6 @@ pub fn (env: mut InteractionEnv)->add_nodes(
         var s = SnapOverrideStorage.new()
         var node_snap: raftpb::Snapshot = raftpb::ensure_snapshot(snap.clone())
         if bootstrap {
-            // NB: we could make this work with 1, but MemoryStorage just
-            // doesn't play well with that and it's not a loss of generality.
             if node_snap.metadata.get_index() <= 1 {
                 return EnvError{ text: "index must be specified as > 1 due to bootstrap" }
             }
@@ -157,20 +148,15 @@ pub fn (env: mut InteractionEnv)->add_nodes(
             if fi.error != null {
                 return EnvError{ text: "${fi.error}" }
             }
-            // At the time of writing and for *MemoryStorage, applying a
-            // snapshot also truncates appropriately, but this would change with
-            // other storage engines potentially.
             let exp: u64 = node_snap.metadata.get_index() + 1
             if fi != exp {
                 return EnvError{ text: "failed to establish first index ${exp}; got ${fi}" }
             }
         }
         s.history->push(own node_snap)
-        var node_cfg: raft::Config<SnapOverrideStorage> = cfg.clone()  // fork the config stub
+        var node_cfg: raft::Config<SnapOverrideStorage> = cfg.clone()
         node_cfg.id = id
         node_cfg.storage = own s
-        // The nodes log into the env's output (flush_logs), which filters by
-        // its own level.
         var logger = raft::Logger.new()
         logger->enable_debug()
         node_cfg.logger = own logger

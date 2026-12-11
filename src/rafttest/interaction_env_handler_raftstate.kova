@@ -16,13 +16,10 @@
 
 import raft
 
-// isVoter checks whether node id is in the voter list within st.
 fn is_voter(id: u64, st: raft::Status) bool {
     return st.config.voters.ids().contains(id)
 }
 
-// handleRaftState pretty-prints the raft state for all nodes to the output buffer.
-// For each node, the information is based on its own configuration view.
 fn (env: mut InteractionEnv)->handle_raft_state() {
     for i in 0..<env.nodes.len() {
         let st: raft::Status = env.nodes[i].raw_node.status()

@@ -23,7 +23,6 @@ fn (env: mut InteractionEnv)->handle_compact(d: datadriven::TestData) !EnvError 
     let key: String = d.cmd_args[1].key
     let new_first_index: ?u64 = u64.parse(key)
     if new_first_index == null {
-        // Go's strconv.ParseUint error: digits only means too many.
         var digits_only: bool = key.len() > 0
         for b in key.bytes() {
             if !ascii::is_digit(b) {
@@ -41,8 +40,8 @@ fn (env: mut InteractionEnv)->handle_compact(d: datadriven::TestData) !EnvError 
     try env->compact(idx, new_first_index)
 }
 
-// Compact truncates the log on the node at index idx so that the supplied new
-// first index results.
+// Compacts the storage of the node at `idx` through `new_first_index` (the log
+// then starts after it) and prints the log as `raft_log` does.
 pub fn (env: mut InteractionEnv)->compact(idx: usize, new_first_index: u64) !EnvError {
     let r: !raft::StorageError = env.nodes[idx].raw_node->storage()->compact(new_first_index)
     if r.error != null {

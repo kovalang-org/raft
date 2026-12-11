@@ -36,8 +36,9 @@ fn (env: mut InteractionEnv)->handle_process_apply_thread(d: datadriven::TestDat
     }
 }
 
-// ProcessApplyThread runs processes a single message on the "apply" thread of
-// the node with the given index.
+// Applies the entries of the first of `apply_work` of the node at `idx`, each
+// pushing a snapshot onto its storage's `history`, and prints the message and
+// its responses, which join `messages`.
 pub fn (env: mut InteractionEnv)->process_apply_thread(idx: usize) !EnvError {
     if env.nodes[idx].apply_work.len() == 0 {
         env->write_string("no apply work to perform")
@@ -85,14 +86,11 @@ fn (n: mut Node)->process_apply(ents: []raftpb::Entry) !EnvError {
             _ => update->append(ent.get_data())
         }
 
-        // Record the new state by starting with the current state and applying
-        // the command.
         let history: mut List<raftpb::Snapshot> = mut n.raw_node->storage().history
         let last_snap: raftpb::Snapshot = history[history.len() - 1]
         var snap: raftpb::Snapshot = raftpb::ensure_snapshot(null)
         var data = List<u8>.new()
         data->append(last_snap.get_data())
-        // NB: this hard-codes an "appender" state machine.
         data->append(own update)
         if data.len() > 0 {
             snap.data = own data

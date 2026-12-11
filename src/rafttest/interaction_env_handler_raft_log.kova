@@ -23,7 +23,7 @@ fn (env: mut InteractionEnv)->handle_raft_log(d: datadriven::TestData) !EnvError
     try env->raft_log(idx)
 }
 
-// RaftLog pretty prints the raft log to the output buffer.
+// Prints the entries in the storage of the node at `idx`.
 pub fn (env: mut InteractionEnv)->raft_log(idx: usize) !EnvError {
     let s: SnapOverrideStorage = env.nodes[idx].raw_node->storage()
     let fi: u64!raft::StorageError = s.first_index()
@@ -35,8 +35,6 @@ pub fn (env: mut InteractionEnv)->raft_log(idx: usize) !EnvError {
         return EnvError{ text: "${li.error}" }
     }
     if li < fi {
-        // TODO(tbg): this is what MemoryStorage returns, but unclear if it's
-        // the "correct" thing to do.
         env->write_string("log is empty: first index=${fi}, last index=${li}")
         return
     }

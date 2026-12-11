@@ -23,10 +23,8 @@ fn (env: mut InteractionEnv)->handle_status(d: datadriven::TestData) {
     env->status(idx)
 }
 
-// Status pretty-prints the raft status for the node at the given index to the output
-// buffer.
+// Prints the progress of each peer as the node at `idx` sees it.
 pub fn (env: mut InteractionEnv)->status(idx: usize) {
-    // TODO(tbg): actually print the full status.
     let st: raft::Status = env.nodes[idx].raw_node.status()
     env->write_string(tracker::progress_map_string(st.progress))
 }

@@ -35,9 +35,11 @@ fn (env: mut InteractionEnv)->handle_process_ready(d: datadriven::TestData) !Env
     }
 }
 
-// ProcessReady runs Ready handling on the node with the given index.
+// Prints the `Ready` of the node at `idx` and handles it. Without async
+// storage writes the node writes, applies and advances at once; with them,
+// its storage messages go to `append_work` and `apply_work`. Other messages
+// join `messages`.
 pub fn (env: mut InteractionEnv)->process_ready(idx: usize) !EnvError {
-    // TODO(tbg): Allow simulating crashes here.
     let rd: raft::Ready = env.nodes[idx].raw_node->ready()
     env->write_string(rd.describe(default_entry_formatter))
 

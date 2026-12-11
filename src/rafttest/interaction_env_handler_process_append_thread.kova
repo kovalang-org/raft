@@ -36,8 +36,8 @@ fn (env: mut InteractionEnv)->handle_process_append_thread(d: datadriven::TestDa
     }
 }
 
-// ProcessAppendThread runs processes a single message on the "append" thread of
-// the node with the given index.
+// Writes the first of `append_work` of the node at `idx` to its storage and
+// prints it and its responses, which join `messages`.
 pub fn (env: mut InteractionEnv)->process_append_thread(idx: usize) !EnvError {
     if env.nodes[idx].append_work.len() == 0 {
         env->write_string("no append work to perform")
@@ -64,8 +64,6 @@ fn (n: mut Node)->process_append(
     ents: []raftpb::Entry,
     snap: ?raftpb::Snapshot,
 ) !EnvError {
-    // TODO(tbg): the order of operations here is not necessarily safe. See:
-    // https://github.com/etcd-io/etcd/pull/10861
     let s: mut SnapOverrideStorage = mut n.raw_node->storage()
     if st != null && !raft::is_empty_hard_state(st) {
         let r: !raft::StorageError = s->set_hard_state(st)

@@ -21,7 +21,7 @@ fn (env: mut InteractionEnv)->handle_forget_leader(d: datadriven::TestData) {
     env->forget_leader(idx)
 }
 
-// ForgetLeader makes the follower at the given index forget its leader.
+// Makes the follower at `idx` forget its leader; errors are dropped.
 pub fn (env: mut InteractionEnv)->forget_leader(idx: usize) {
     if env.nodes[idx].raw_node->forget_leader().error != null {}
 }

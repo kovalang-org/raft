@@ -16,13 +16,11 @@
 
 import raft
 
-// The output of an InteractionEnv: what the handlers write and the lines the
-// nodes log at `lvl` or above. Go's RedirectLogger is the nodes' raft.Logger
-// itself; here each node collects its lines in its own raft::Logger and the
-// env moves them in (`flush_logs`).
+// The output of an `InteractionEnv`: what its methods write and the lines its
+// nodes log at `lvl` or above.
 pub struct RedirectLogger {
     pub builder: String,
-    // Debug by default; None drops everything, the handlers' output too.
+    // Log lines below it are dropped; at `None`, so is everything written.
     pub lvl: raft::LogLevel = raft::LogLevel.Debug,
 }
 
@@ -30,8 +28,7 @@ pub fn RedirectLogger.new() RedirectLogger {
     return RedirectLogger{ builder: "", .. }
 }
 
-// Go's printf: the level's name, the text, and a newline unless the text
-// ends in one.
+// Appends `line`, after its level's name, if at `lvl` or above.
 pub fn (l: mut RedirectLogger)->log(line: raft::LogLine) {
     if rank(l.lvl) <= rank(line.level) {
         l.builder->append("${line.level} ${line.text}")
@@ -41,8 +38,6 @@ pub fn (l: mut RedirectLogger)->log(line: raft::LogLine) {
     }
 }
 
-// Go's lvlNames index: 0 = DEBUG, 1 = INFO, 2 = WARNING, 3 = ERROR, 4 = FATAL,
-// 5 = NONE.
 fn rank(lvl: raft::LogLevel) u8 {
     match lvl {
         raft::LogLevel.Debug => return 0
@@ -54,12 +49,12 @@ fn rank(lvl: raft::LogLevel) u8 {
     }
 }
 
-// Override StringBuilder write methods to silence them under NONE.
-
+// Whether writes are dropped: `lvl` is `None`.
 pub fn (l: RedirectLogger).quiet() bool {
     return l.lvl == raft::LogLevel.None
 }
 
+// Appends `s` unless `quiet`.
 pub fn (l: mut RedirectLogger)->write_string(s: String) {
     if l.quiet() {
         return

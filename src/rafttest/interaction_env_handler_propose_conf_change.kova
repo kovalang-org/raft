@@ -72,7 +72,6 @@ fn (env: mut InteractionEnv)->handle_propose_conf_change(d: datadriven::TestData
     try env->propose_conf_change(idx, c)
 }
 
-// ProposeConfChange proposes a configuration change on the node with the given index.
 pub fn (env: mut InteractionEnv)->propose_conf_change(
     idx: usize,
     c: raftpb::ConfChangeI,

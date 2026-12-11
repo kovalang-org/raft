@@ -22,7 +22,6 @@ fn (env: mut InteractionEnv)->handle_campaign(d: datadriven::TestData) !EnvError
     try env->campaign(idx)
 }
 
-// Campaign the node at the given index.
 pub fn (env: mut InteractionEnv)->campaign(idx: usize) !EnvError {
     let r: !raft::StepError = env.nodes[idx].raw_node->campaign()
     if r.error != null {
