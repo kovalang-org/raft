@@ -1,2 +1,2 @@
 // Package raftpb holds the messages and state Raft persists and exchanges (upstream's
-// raft.proto), with their protobuf encoded sizes.
+// raft.proto), and helpers over conf changes and conf states.

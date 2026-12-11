@@ -1,0 +1,173 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft raftpb/confchange.go; modified.
+
+import std
+
+// ConfChangeI abstracts over ConfChangeV2 and (legacy) ConfChange to allow
+// treating them in a unified manner.
+pub enum ConfChangeI implements std::Equality {
+    V1 {
+        cc: ConfChange,
+    },
+    V2 {
+        cc: ConfChangeV2,
+    },
+}
+
+// AsV2 returns a V2 configuration change carrying out the same operation.
+pub fn (c: ConfChangeI).as_v2() ConfChangeV2 {
+    match c {
+        ConfChangeI.V1 => return c.cc.as_v2()
+        ConfChangeI.V2 => return c.cc.clone()
+    }
+}
+
+// AsV1 returns the ConfChange, or null for a ConfChangeV2.
+pub fn (c: ConfChangeI).as_v1() ?ConfChange {
+    match c {
+        ConfChangeI.V1 => return c.cc.clone()
+        ConfChangeI.V2 => return null
+    }
+}
+
+// AsV2 returns a V2 configuration change carrying out the same operation.
+pub fn (c: ConfChange).as_v2() ConfChangeV2 {
+    var changes = List<ConfChangeSingle>.new()
+    changes->push(ConfChangeSingle{ type: c.get_type(), node_id: c.get_node_id() })
+    return ConfChangeV2{ changes: own changes, context: c.context.clone(), .. }
+}
+
+// EnterJoint returns whether this config change will use Joint Consensus, which is
+// the case if it contains more than one change or if the use of Joint Consensus
+// was requested explicitly: null if not, else whether the Joint State will be left
+// automatically.
+pub fn (c: ConfChangeV2).enter_joint() ?bool {
+    // NB: in theory, more config changes could qualify for the "simple"
+    // protocol but it depends on the config on top of which the changes apply.
+    // For example, adding two learners is not OK if both nodes are part of the
+    // base config (i.e. two voters are turned into learners in the process of
+    // applying the conf change). In practice, these distinctions should not
+    // matter, so we keep it simple and use Joint Consensus liberally.
+    if c.get_transition() != ConfChangeTransition.Auto || c.changes.len() > 1 {
+        // Use Joint Consensus.
+        match c.get_transition() {
+            ConfChangeTransition.Auto, ConfChangeTransition.JointImplicit => return true
+            ConfChangeTransition.JointExplicit => return false
+        }
+    }
+    return null
+}
+
+// LeaveJoint is true if the configuration change leaves a joint configuration.
+// This is the case if the ConfChangeV2 is zero, with the possible exception of
+// the Context field.
+pub fn (c: ConfChangeV2).leave_joint() bool {
+    return c.get_transition() == ConfChangeTransition.Auto && c.changes.len() == 0
+}
+
+// Why ConfChangesFromString refused its input; formats as Go's error text.
+pub enum ConfChangesError implements std::Error, std::Format {
+    // A token shorter than two bytes.
+    UnknownToken {
+        tok: String,
+    },
+    // A token not starting with v, l, r or u.
+    UnknownInput {
+        tok: String,
+    },
+    // A node ID that isn't a decimal u64.
+    BadNodeId {
+        num: String,
+    },
+}
+
+pub fn (e: ConfChangesError).format(out: mut String) {
+    match e {
+        ConfChangesError.UnknownToken => out->append("unknown token ${e.tok}")
+        ConfChangesError.UnknownInput => out->append("unknown input: ${e.tok}")
+        ConfChangesError.BadNodeId => {
+            let reason: String
+            if e.num.len() > 0 && all_digits(e.num) {
+                reason = "value out of range"
+            } else {
+                reason = "invalid syntax"
+            }
+            out->append("strconv.ParseUint: parsing \"${e.num}\": ${reason}")
+        }
+    }
+}
+
+fn all_digits(s: String) bool {
+    for b in s.bytes() {
+        if b < '0' || b > '9' {
+            return false
+        }
+    }
+    return true
+}
+
+// ConfChangesFromString parses a Space-delimited sequence of operations into a
+// slice of ConfChangeSingle. The supported operations are:
+// - vn: make n a voter,
+// - ln: make n a learner,
+// - rn: remove n, and
+// - un: update n.
+pub fn conf_changes_from_string(s: String) List<ConfChangeSingle>!ConfChangesError {
+    var ccs = List<ConfChangeSingle>.new()
+    let trimmed: String = s.trim()
+    if trimmed.len() == 0 {
+        return ccs
+    }
+    for tok in trimmed.split(" ") {
+        if tok.len() < 2 {
+            return ConfChangesError.UnknownToken{ tok: tok.clone() }
+        }
+        let typ: ConfChangeType
+        match tok[0] {
+            'v' => typ = ConfChangeType.AddNode
+            'l' => typ = ConfChangeType.AddLearnerNode
+            'r' => typ = ConfChangeType.RemoveNode
+            'u' => typ = ConfChangeType.UpdateNode
+            _ => return ConfChangesError.UnknownInput{ tok: tok.clone() }
+        }
+        let num: String = tok[1..]
+        // Go's ParseUint takes no sign; u64.parse takes "-0".
+        let id: ?u64 = u64.parse(num)
+        if id == null || num[0] == '-' {
+            return ConfChangesError.BadNodeId{ num: num.clone() }
+        }
+        ccs->push(ConfChangeSingle{ type: typ, node_id: id })
+    }
+    return ccs
+}
+
+// ConfChangesToString is the inverse to ConfChangesFromString.
+pub fn conf_changes_to_string(ccs: []ConfChangeSingle) String {
+    var buf = ""
+    for i, cc in ccs {
+        if i > 0 {
+            buf->append(" ")
+        }
+        match cc.get_type() {
+            ConfChangeType.AddNode => buf->append("v")
+            ConfChangeType.AddLearnerNode => buf->append("l")
+            ConfChangeType.RemoveNode => buf->append("r")
+            ConfChangeType.UpdateNode => buf->append("u")
+        }
+        buf->append("${cc.get_node_id()}")
+    }
+    return buf
+}

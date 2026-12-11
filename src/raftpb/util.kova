@@ -1,0 +1,50 @@
+// Copyright 2026 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft raftpb/util.go; modified.
+
+// EnsureConfState ensures that cs and all of its optional fields are set.
+// If cs is null, a new ConfState is made. Any unset field is set to its zero
+// value. Returns the resulting cs.
+pub fn ensure_conf_state(cs: own ?ConfState) ConfState {
+    var c: ConfState = own cs ?? ConfState.new()
+    if c.auto_leave == null {
+        c.auto_leave = false
+    }
+    return c
+}
+
+// EnsureSnapshotMetadata ensures that m and all of its optional fields are set.
+// If m is null, a new SnapshotMetadata is made. Any unset field is set to its
+// zero value. Returns the resulting m.
+pub fn ensure_snapshot_metadata(m: own ?SnapshotMetadata) SnapshotMetadata {
+    var md: SnapshotMetadata = own m ?? SnapshotMetadata.new()
+    md.conf_state = ensure_conf_state(own md.conf_state)
+    if md.index == null {
+        md.index = 0
+    }
+    if md.term == null {
+        md.term = 0
+    }
+    return md
+}
+
+// EnsureSnapshot ensures that s and all of its optional fields are set.
+// If s is null, a new Snapshot is made. Any unset field is set to its zero
+// value. Returns the resulting s.
+pub fn ensure_snapshot(s: own ?Snapshot) Snapshot {
+    var snap: Snapshot = own s ?? Snapshot.new()
+    snap.metadata = ensure_snapshot_metadata(own snap.metadata)
+    return snap
+}

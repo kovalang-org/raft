@@ -1,0 +1,112 @@
+// Copyright 2026 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft raftpb/confchange_test.go; modified.
+
+struct LeaveJointCase {
+    name: String,
+    cc: ConfChangeV2,
+    expected: bool,
+}
+
+test "TestLeaveJoint" {
+    // Verify that ConfChangeV2 has exactly the expected fields: the literals
+    // below give every field without `..`, so a new field fails to compile.
+    let tests: [8]LeaveJointCase = [
+        LeaveJointCase{
+            name: "empty conf change (all zero values)",
+            cc: ConfChangeV2{
+                transition: null,
+                changes: List<ConfChangeSingle>.new(),
+                context: null,
+            },
+            expected: true,
+        },
+        LeaveJointCase{
+            name: "empty conf change with auto transition explicitly set",
+            cc: ConfChangeV2{
+                transition: ConfChangeTransition.Auto,
+                changes: List<ConfChangeSingle>.new(),
+                context: null,
+            },
+            expected: true,
+        },
+        LeaveJointCase{
+            name: "empty changes with context (context should be ignored)",
+            cc: ConfChangeV2{
+                transition: ConfChangeTransition.Auto,
+                changes: List<ConfChangeSingle>.new(),
+                context: List<u8>.from("some context"),
+            },
+            expected: true,
+        },
+        LeaveJointCase{
+            name: "empty changes slice with auto transition",
+            cc: ConfChangeV2{
+                transition: ConfChangeTransition.Auto,
+                changes: List<ConfChangeSingle>.new(),
+                context: null,
+            },
+            expected: true,
+        },
+        LeaveJointCase{
+            name: "non-empty changes",
+            cc: ConfChangeV2{
+                transition: ConfChangeTransition.Auto,
+                changes: List<ConfChangeSingle>.from([
+                    ConfChangeSingle{ type: ConfChangeType.AddNode, node_id: 0 },
+                ]),
+                context: null,
+            },
+            expected: false,
+        },
+        LeaveJointCase{
+            name: "joint implicit transition with empty changes",
+            cc: ConfChangeV2{
+                transition: ConfChangeTransition.JointImplicit,
+                changes: List<ConfChangeSingle>.new(),
+                context: null,
+            },
+            expected: false,
+        },
+        LeaveJointCase{
+            name: "joint explicit transition with empty changes",
+            cc: ConfChangeV2{
+                transition: ConfChangeTransition.JointExplicit,
+                changes: List<ConfChangeSingle>.new(),
+                context: null,
+            },
+            expected: false,
+        },
+        LeaveJointCase{
+            name: "auto transition with multiple changes",
+            cc: ConfChangeV2{
+                transition: ConfChangeTransition.Auto,
+                changes: List<ConfChangeSingle>.from([
+                    ConfChangeSingle{ type: ConfChangeType.AddNode, node_id: 0 },
+                    ConfChangeSingle{ type: ConfChangeType.RemoveNode, node_id: 0 },
+                ]),
+                context: null,
+            },
+            expected: false,
+        },
+    ]
+
+    for tt in tests {
+        let got: bool = tt.cc.leave_joint()
+        if got != tt.expected {
+            panic("${tt.name}: LeaveJoint() = ${got}, want ${tt.expected}")
+        }
+    }
+}

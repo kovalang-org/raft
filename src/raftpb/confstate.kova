@@ -1,0 +1,59 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft raftpb/confstate.go; modified.
+
+import std
+
+// Why Equivalent found two ConfStates different: both after sorting, and both as
+// given. Formats as Go's error text, with Kova's literal form for the values.
+pub struct NotEquivalent implements std::Error, std::Format {
+    pub sorted: ConfState,
+    pub sorted2: ConfState,
+    pub input: ConfState,
+    pub input2: ConfState,
+}
+
+pub fn (e: NotEquivalent).format(out: mut String) {
+    out->append(
+        "ConfStates not equivalent after sorting:\n${e.sorted:?}\n${e.sorted2:?}\nInputs were:\n${e.input:?}\n${e.input2:?}",
+    )
+}
+
+// Equivalent returns nothing if the inputs describe the same configuration.
+// On mismatch, returns a descriptive error showing the differences.
+pub fn (cs: ConfState).equivalent(cs2: ConfState) !NotEquivalent {
+    let cs1v: ConfState = cs.normalized()
+    let cs2v: ConfState = cs2.normalized()
+    if cs1v != cs2v {
+        return NotEquivalent{
+            sorted: own cs1v,
+            sorted2: own cs2v,
+            input: cs.clone(),
+            input2: cs2.clone(),
+        }
+    }
+}
+
+// A copy with every list sorted and an unset AutoLeave as false.
+fn (cs: ConfState).normalized() ConfState {
+    var c: ConfState = cs.clone()
+    c.voters->sort()
+    c.learners->sort()
+    c.voters_outgoing->sort()
+    c.learners_next->sort()
+    // Treat nil AutoLeave as false.
+    c.auto_leave = c.get_auto_leave()
+    return c
+}

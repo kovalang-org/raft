@@ -36,6 +36,20 @@ quorum:
 
 raftpb:
 
+- Optional proto2 field `*T` → `?T` defaulting to `null`, presence kept (it decides the encoded size); `new(x)`, `X.Enum()` → the value itself: `Message{ to: 2, type: MessageType.MsgApp, … }`.
+- Optional bytes `[]byte` (nil = unset) → `?List<u8>`.
+- `GetX()` of a scalar, enum or bytes field → `get_x()` (its zero value when unset; bytes as `[]u8`); of a repeated or message field → the field.
+- Repeated field → `List<T>`, which can't have a default, so a literal names it; Go's zero value `T{}` → `T.new()` for a type with one (`Message`, `ConfState`, `ConfChangeV2`, `Snapshot`, `SnapshotMetadata`), else `T{ .. }`.
+- `Snapshot.Metadata`, `SnapshotMetadata.ConfState` `*T` → `T`, always set (upstream's `Ensure*` make them non-nil before use), so `s.GetMetadata().GetIndex()` → `s.metadata.get_index()`; `Message.Snapshot` stays `?Snapshot`.
+- `EntryType`, `ConfChangeType`, `ConfChangeTransition` variants drop the prefix naming their type (`EntryNormal` → `EntryType.Normal`, `ConfChangeAddNode` → `ConfChangeType.AddNode`, `ConfChangeTransitionAuto` → `ConfChangeTransition.Auto`); `MessageType` keeps `Msg` (`MessageType.MsgApp`), the names Raft's logs and docs use. `${x}` prints Go's `String` (`EntryNormal`). `alias.go` → these variants.
+- A message's `String()` (protobuf text format, with random spaces) → Kova's literal form; no scenario prints one.
+- `ConfChangeI` (an interface upstream keeps in locals and fields) → `enum ConfChangeI { V1{ cc }, V2{ cc } }`; `AsV2()` → `as_v2()` (a copy), `AsV1() (*ConfChange, bool)` → `as_v1() ?ConfChange`; `ConfChange.as_v2()` as upstream; `ConfChangeV2`'s identity `AsV2`, `AsV1` → none.
+- `EnterJoint() (autoLeave, ok bool)` → `enter_joint() ?bool` (null: no joint consensus); its panic on an unknown transition, and `ConfChangesToString`'s `unknown` for an unknown type → none (closed enums).
+- `ConfChangesFromString`'s `error` → `ConfChangesError`, formatting as Go's text.
+- `Equivalent(cs2) error` → `equivalent(cs2) !NotEquivalent`; its message shows Kova's literal form where Go's `%+#v`; its nil-input error → none (no nil).
+- `EnsureX(x *T) *T` (fills nil fields in place) → `ensure_x(own ?T) T`: `EnsureSnapshot(nil)` → `ensure_snapshot(null)`.
+- `TestLeaveJoint`'s reflection on `ConfChangeV2`'s field count → its literals give every field, so a new field fails to compile.
+
 tracker:
 
 confchange:
@@ -50,6 +64,7 @@ rafttest:
 - Go benchmarks: `node_bench_test.go`, `quorum/bench_test.go`, `rafttest/node_bench_test.go`, the `Benchmark*` functions in other test files.
 - The TLA+ spec (`tla/`).
 - datadriven: `subtest` directives (a clear panic), `Retry`, `MaybeScanArgs`, `ClearResults`, verbose logging: upstream's raft doesn't use them.
+- raftpb: `TestProtoMemorySizes` (`raft_test.go`): Go's in-memory struct sizes; Kova's struct layout is unspecified.
 - quorum: `VoteResult`'s `VoteResult(n)` text for values outside the enum (an enum has none).
 
 ## Line counts
@@ -59,9 +74,9 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 | Package | Go | Kova | Go tests | Kova tests |
 |---|---:|---:|---:|---:|
 | raft | 4442 | 4 | 7517 | 0 |
-| raftpb | 1352 | 2 | 185 | 0 |
-| quorum | 274 | 270 | 404 | 415 |
+| raftpb | 1352 | 602 | 185 | 151 |
+| quorum | 274 | 270 | 404 | 424 |
 | tracker | 664 | 1 | 396 | 0 |
 | confchange | 502 | 2 | 342 | 0 |
 | rafttest | 1304 | 2 | 0 | 0 |
-| datadriven (cockroachdb/datadriven, not upstream) | – | 605 | – | 150 |
+| datadriven (cockroachdb/datadriven, not upstream) | – | 619 | – | 150 |
