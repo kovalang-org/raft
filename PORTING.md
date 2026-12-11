@@ -117,6 +117,7 @@ raft (root):
 - `Entries` returns `[]*pb.Entry` the caller may append to → an owned `List<Entry>`; `MemoryStorage`'s mutex, full slice expressions and `callStats` (read only by benchmarks) → none. `NewMemoryStorage()` → `MemoryStorage.new()`; its private `lastIndex()`/`firstIndex()` → `last_log_index()`/`first_log_index()`, its `snapshot` field → `snap`.
 - `CreateSnapshot(i, cs *ConfState, data []byte)` → `create_snapshot(i, cs: ?ConfState, data: own ?List<u8>)`; `ApplySnapshot(snap)` → `apply_snapshot(snap)` (copies it).
 - `entryID`, `logSlice`, `unstable`, `raftLog` → `EntryId` (Kova's naming: no two capitals in a row), `LogSlice`, `Unstable`, `RaftLog`; `pbEntryID(e)` → `pb_entry_id(e)`; `valid() error` → `valid() !LogSliceError`, formatting as Go's text.
+- `%+v` of an `entryID` in those texts → `EntryId`'s `Format`, the same `{term:1 index:2}`.
 - `entryEncodingSize`, `entryPayloadSize` → type aliases of `u64`; `noLimit` (raft.go) → `NO_LIMIT` in `log.kova`.
 - `maybeTerm`, `maybeFirstIndex`, `maybeLastIndex`, `maybeAppend` `(T, bool)` → `?T`; `findConflictByTerm(index, term) (uint64, uint64)` → an `EntryId`; `zeroTermOnOutOfBounds(l.term(i))` → `zero_term_on_out_of_bounds(i)` (a `T!E` can't be a parameter).
 - Entry slices shared between the log, its callers and messages → copies where a list is kept (`append` and `truncate_and_append` take `[]Entry` and copy it); views where upstream returns a sub-slice to read (`next_unstable_ents`, `unstable.slice`, `limit_size`). `shrinkEntriesArray`, `extend` (Go allocation tuning) → none: `drop_first`, `append`.
@@ -206,7 +207,7 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 | raftpb | 1352 | 1006 | 151 | 516 |
 | tracker | 664 | 444 | 396 | 427 |
 | confchange | 502 | 387 | 342 | 291 |
-| raft | 4161 | 4013 | 8420 | 8554 |
+| raft | 4161 | 3432 | 8420 | 8554 |
 | rafttest | 1304 | 1070 | 0 | 124 |
-| total | 8257 | 7190 | 9713 | 10336 |
+| total | 8257 | 6609 | 9713 | 10336 |
 | datadriven (cockroachdb/datadriven, not upstream) | – | 588 | – | 147 |

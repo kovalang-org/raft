@@ -17,81 +17,41 @@
 import std
 import raft::raftpb
 
-// SnapshotStatus is how sending a snapshot ended, as ReportSnapshot reports it.
+// How sending a snapshot ended, for `RawNode->report_snapshot`.
 pub enum SnapshotStatus implements std::Equality {
     Finish,
     Failure,
 }
 
-// SoftState provides state that is useful for logging and debugging.
-// The state is volatile and does not need to be persisted to the WAL.
+// Who leads and this node's role: for logging, never persisted.
 pub struct SoftState implements std::Equality {
+    // The leader's ID, or `NONE`.
     pub lead: u64,
     pub raft_state: StateType,
 }
 
-// Ready encapsulates the entries and messages that are ready to read,
-// be saved to stable storage, committed or sent to other peers.
-// All fields in Ready are read-only.
+// The work a `RawNode` hands the application: persist `hard_state`, `entries` and
+// `snapshot`; then send `messages` and apply `committed_entries`; then call
+// `RawNode->advance`.
+//
+// With async storage writes, call no `advance`: the MsgStorageAppend and MsgStorageApply
+// messages in `messages` carry the same work to the local append and apply threads.
 pub struct Ready implements std::Equality {
-    // The current volatile state of a Node.
-    // SoftState will be null if there is no update.
-    // It is not required to consume or store SoftState.
+    // Null if unchanged since the last Ready.
     pub soft_state: ?SoftState = null,
-    // The current state of a Node to be saved to stable storage BEFORE
-    // Messages are sent.
-    //
-    // HardState will be null if there is no update.
-    //
-    // If async storage writes are enabled, this field does not need to be acted
-    // on immediately. It will be reflected in a MsgStorageAppend message in the
-    // Messages slice.
+    // Null if unchanged since the last Ready.
     pub hard_state: ?raftpb::HardState = null,
-    // ReadStates can be used for node to serve linearizable read requests locally
-    // when its applied index is greater than the index in ReadState.
-    // Note that the readState will be returned when raft receives msgReadIndex.
-    // The returned is only valid for the request that requested to read.
+    // Answers to `RawNode->read_index`.
     pub read_states: List<ReadState>,
-    // Entries specifies entries to be saved to stable storage BEFORE
-    // Messages are sent.
-    //
-    // If async storage writes are enabled, this field does not need to be acted
-    // on immediately. It will be reflected in a MsgStorageAppend message in the
-    // Messages slice.
     pub entries: List<raftpb::Entry>,
-    // Snapshot specifies the snapshot to be saved to stable storage.
-    //
-    // If async storage writes are enabled, this field does not need to be acted
-    // on immediately. It will be reflected in a MsgStorageAppend message in the
-    // Messages slice.
     pub snapshot: ?raftpb::Snapshot = null,
-    // CommittedEntries specifies entries to be committed to a
-    // store/state-machine. These have previously been appended to stable
-    // storage.
-    //
-    // If async storage writes are enabled, this field does not need to be acted
-    // on immediately. It will be reflected in a MsgStorageApply message in the
-    // Messages slice.
     pub committed_entries: List<raftpb::Entry>,
-    // Messages specifies outbound messages.
-    //
-    // If async storage writes are not enabled, these messages must be sent
-    // AFTER Entries are appended to stable storage.
-    //
-    // If async storage writes are enabled, these messages can be sent
-    // immediately as the messages that have the completion of the async writes
-    // as a precondition are attached to the individual MsgStorage{Append,Apply}
-    // messages instead.
-    //
-    // If it contains a MsgSnap message, the application MUST report back to raft
-    // when the snapshot has been received or has failed by calling ReportSnapshot.
+    // After sending a MsgSnap, report how it went with `RawNode->report_snapshot`.
     pub messages: List<raftpb::Message>,
-    // MustSync indicates whether the HardState and Entries must be durably
-    // written to disk or if a non-durable write is permissible.
+    // Whether `hard_state` and `entries` must be written durably, not just buffered.
     pub must_sync: bool = false,
 }
 
-// Go's zero value, `Ready{}`: nothing to do.
 pub fn Ready.new() Ready {
     return Ready{
         read_states: List<ReadState>.new(),
@@ -102,9 +62,10 @@ pub fn Ready.new() Ready {
     }
 }
 
-// Peer is a member of the group Bootstrap starts with.
+// A voter `RawNode->bootstrap` starts the group with.
 pub struct Peer {
     pub id: u64,
+    // The `context` of its AddNode conf change.
     pub context: ?List<u8> = null,
 }
 
@@ -116,19 +77,16 @@ fn is_hard_state_equal(a: raftpb::HardState, b: raftpb::HardState) bool {
     )
 }
 
-// IsEmptyHardState returns true if the given HardState is empty.
+// Whether `st` is null or has term, vote and commit all 0.
 pub fn is_empty_hard_state(st: ?raftpb::HardState) bool {
     return st == null || is_hard_state_equal(st, raftpb::HardState{ .. })
 }
 
-// IsEmptySnap returns true if the given Snapshot is empty.
+// Whether `sp` is null or at index 0.
 pub fn is_empty_snap(sp: ?raftpb::Snapshot) bool {
     return sp == null || sp.metadata.get_index() == 0
 }
 
-// confChangeToMsg wraps a conf change into the MsgProp proposing it; null
-// proposes leaving a joint configuration. Go's error (from marshaling) can't
-// happen: see raftpb's marshal_conf_change.
 fn conf_change_to_msg(c: ?raftpb::ConfChangeI) raftpb::Message {
     return raftpb::Message{
         type: raftpb::MessageType.MsgProp,

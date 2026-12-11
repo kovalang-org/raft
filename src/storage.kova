@@ -17,19 +17,14 @@
 import std
 import raft::raftpb
 
-// The errors a Storage returns; each formats as upstream's error text.
 pub enum StorageError implements std::Error, std::Equality, std::Format {
-    // ErrCompacted is returned by Storage.Entries/Compact when a requested
-    // index is unavailable because it predates the last snapshot.
+    // The entries asked for are compacted away, into the snapshot.
     Compacted,
-    // ErrSnapOutOfDate is returned by Storage.CreateSnapshot when a requested
-    // index is older than the existing snapshot.
+    // The snapshot given or asked for is no newer than the one held.
     SnapOutOfDate,
-    // ErrUnavailable is returned by Storage interface when the requested log entries
-    // are unavailable.
+    // An entry asked for isn't in the log.
     Unavailable,
-    // ErrSnapshotTemporarilyUnavailable is returned by the Storage interface when the required
-    // snapshot is temporarily unavailable.
+    // The snapshot isn't ready yet; raft asks again later.
     SnapshotTemporarilyUnavailable,
 }
 
@@ -46,74 +41,44 @@ pub fn (e: StorageError).format(out: mut String) {
     }
 }
 
-// The saved HardState and ConfState, as Storage.InitialState returns them.
+// What a node starts from: the persisted HardState and ConfState.
 pub struct InitialState {
-    // An unset HardState (every field null) means none was persisted yet;
-    // IsEmptyHardState treats it as empty.
+    // Every field unset if none was persisted yet.
     pub hard_state: raftpb::HardState,
+    // Empty if none was persisted yet.
     pub conf_state: raftpb::ConfState,
 }
 
-// Storage is an interface that may be implemented by the application
-// to retrieve log entries from storage.
-//
-// If any Storage method returns an error, the raft instance will
-// become inoperable and refuse to participate in elections; the
-// application is responsible for cleanup and recovery in this case.
+// The log and state the application persisted, which raft reads. The application
+// writes to it itself, through `RawNode->storage`.
 pub interface Storage {
-    // TODO(tbg): split this into two interfaces, LogStorage and StateStorage.
-
-    // InitialState returns the saved HardState and ConfState information.
-    // The returned HardState is unset (every field null) if no HardState has
-    // been persisted yet; IsEmptyHardState treats it as empty.
-    // If no ConfState has been persisted yet, return an empty ConfState.
     fn (s: Self).initial_state() InitialState!StorageError
 
-    // Entries returns a slice of consecutive log entries in the range [lo, hi),
-    // starting from lo. The maxSize limits the total size of the log entries
-    // returned, but Entries returns at least one entry if any.
-    //
-    // The caller of Entries owns the returned list. Note that raft may forward
-    // these entries back to the application via Ready struct.
-    //
-    // Returns Compacted if entry lo has been compacted, or Unavailable if
-    // encountered an unavailable entry in [lo, hi).
+    // The entries in [lo, hi), cut to `max_size` bytes but at least one. `Compacted` if
+    // `lo` is compacted, `Unavailable` if an entry in the range is missing.
     fn (s: Self).entries(lo: u64, hi: u64, max_size: u64) List<raftpb::Entry>!StorageError
 
-    // Term returns the term of entry i, which must be in the range
-    // [FirstIndex()-1, LastIndex()]. The term of the entry before
-    // FirstIndex is retained for matching purposes even though the
-    // rest of that entry may not be available.
+    // The term of entry `i`, from `first_index() - 1` (kept for matching though that
+    // entry is compacted) to `last_index()`.
     fn (s: Self).term(i: u64) u64!StorageError
 
-    // LastIndex returns the index of the last entry in the log.
     fn (s: Self).last_index() u64!StorageError
 
-    // FirstIndex returns the index of the first log entry that is
-    // possibly available via Entries (older entries have been incorporated
-    // into the latest Snapshot; if storage only contains the dummy entry the
-    // first log entry is not available).
+    // The first index `entries` may return: those before it are in the snapshot.
     fn (s: Self).first_index() u64!StorageError
 
-    // Snapshot returns the most recent snapshot.
-    // If snapshot is temporarily unavailable, it should return SnapshotTemporarilyUnavailable,
-    // so raft state machine could know that Storage needs some time to prepare
-    // snapshot and call Snapshot later.
+    // The latest snapshot, or `SnapshotTemporarilyUnavailable` if it isn't ready.
     fn (s: Self).snapshot() raftpb::Snapshot!StorageError
 }
 
-// MemoryStorage implements the Storage interface backed by an
-// in-memory array.
 pub struct MemoryStorage implements Storage {
     hard_state: raftpb::HardState,
     snap: raftpb::Snapshot,
-    // ents[i] has raft log position i+ms.snap.metadata.get_index()
     ents: List<raftpb::Entry>,
 }
 
-// NewMemoryStorage creates an empty MemoryStorage.
+// Empty: its first index is 1.
 pub fn MemoryStorage.new() MemoryStorage {
-    // When starting from scratch populate the list with a dummy entry at term zero.
     return MemoryStorage{
         hard_state: raftpb::HardState{ .. },
         snap: raftpb::ensure_snapshot(null),
@@ -121,7 +86,6 @@ pub fn MemoryStorage.new() MemoryStorage {
     }
 }
 
-// InitialState implements the Storage interface.
 pub fn (ms: MemoryStorage).initial_state() InitialState!StorageError {
     return InitialState{
         hard_state: ms.hard_state,
@@ -129,12 +93,11 @@ pub fn (ms: MemoryStorage).initial_state() InitialState!StorageError {
     }
 }
 
-// SetHardState saves the current HardState.
 pub fn (ms: mut MemoryStorage)->set_hard_state(st: raftpb::HardState) !StorageError {
     ms.hard_state = st
 }
 
-// Entries implements the Storage interface.
+// Panics if `hi` is past `last_index() + 1`.
 pub fn (ms: MemoryStorage).entries(
     lo: u64,
     hi: u64,
@@ -147,7 +110,6 @@ pub fn (ms: MemoryStorage).entries(
     if hi > ms.last_log_index() + 1 {
         panic("entries' hi(${hi}) is out of bound lastindex(${ms.last_log_index()})")
     }
-    // only contains dummy entries.
     if ms.ents.len() == 1 {
         return StorageError.Unavailable
     }
@@ -155,7 +117,6 @@ pub fn (ms: MemoryStorage).entries(
     return limit_size(ms.ents[usize(lo - offset)..<usize(hi - offset)], max_size).clone()
 }
 
-// Term implements the Storage interface.
 pub fn (ms: MemoryStorage).term(i: u64) u64!StorageError {
     let offset: u64 = ms.ents[0].get_index()
     if i < offset {
@@ -167,7 +128,6 @@ pub fn (ms: MemoryStorage).term(i: u64) u64!StorageError {
     return ms.ents[usize(i - offset)].get_term()
 }
 
-// LastIndex implements the Storage interface.
 pub fn (ms: MemoryStorage).last_index() u64!StorageError {
     return ms.last_log_index()
 }
@@ -176,7 +136,6 @@ fn (ms: MemoryStorage).last_log_index() u64 {
     return ms.ents[0].get_index() + u64(ms.ents.len()) - 1
 }
 
-// FirstIndex implements the Storage interface.
 pub fn (ms: MemoryStorage).first_index() u64!StorageError {
     return ms.first_log_index()
 }
@@ -185,20 +144,14 @@ fn (ms: MemoryStorage).first_log_index() u64 {
     return ms.ents[0].get_index() + 1
 }
 
-// Snapshot implements the Storage interface.
 pub fn (ms: MemoryStorage).snapshot() raftpb::Snapshot!StorageError {
     return ms.snap.clone()
 }
 
-// ApplySnapshot overwrites the contents of this Storage object with
-// those of the given snapshot.
+// Replaces the snapshot with `snap` and drops every entry.
 pub fn (ms: mut MemoryStorage)->apply_snapshot(snap: raftpb::Snapshot) !StorageError {
-    //handle check for old snapshot being applied
     let ms_index: u64 = ms.snap.metadata.get_index()
     let snap_index: u64 = snap.metadata.get_index()
-    // During bootstrap, applications (e.g., etcd) may initialize only the
-    // ConfState in the snapshot. In this case, both the snapshot index and
-    // term are 0.
     if ms_index != 0 && ms_index >= snap_index {
         return StorageError.SnapOutOfDate
     }
@@ -209,10 +162,9 @@ pub fn (ms: mut MemoryStorage)->apply_snapshot(snap: raftpb::Snapshot) !StorageE
     ])
 }
 
-// CreateSnapshot makes a snapshot which can be retrieved with Snapshot() and
-// can be used to reconstruct the state at that point.
-// If any configuration changes have been made since the last compaction,
-// the result of the last ApplyConfChange must be passed in.
+// Makes the snapshot at index `i` holding `data`, which `snapshot()` then returns;
+// pass `cs` if the configuration changed since the last compaction (null keeps the
+// old one). Panics if `i` is past the last index.
 pub fn (ms: mut MemoryStorage)->create_snapshot(
     i: u64,
     cs: ?raftpb::ConfState,
@@ -236,9 +188,8 @@ pub fn (ms: mut MemoryStorage)->create_snapshot(
     return ms.snap.clone()
 }
 
-// Compact discards all log entries prior to compactIndex.
-// It is the application's responsibility to not attempt to compact an index
-// greater than raftLog.applied.
+// Discards the entries up to `compact_index` (keeping its term), which must not be
+// past what the application has applied. Panics past the last index.
 pub fn (ms: mut MemoryStorage)->compact(compact_index: u64) !StorageError {
     let offset: u64 = ms.ents[0].get_index()
     if compact_index <= offset {
@@ -249,7 +200,6 @@ pub fn (ms: mut MemoryStorage)->compact(compact_index: u64) !StorageError {
     }
 
     let i: usize = usize(compact_index - offset)
-    // The entry at i becomes the dummy entry: only its index and term are kept.
     let dummy: raftpb::Entry = raftpb::Entry{
         term: ms.ents[i].get_term(),
         index: ms.ents[i].get_index(),
@@ -259,9 +209,8 @@ pub fn (ms: mut MemoryStorage)->compact(compact_index: u64) !StorageError {
     ms.ents[0] = own dummy
 }
 
-// Append the new entries to storage.
-// TODO (xiangli): ensure the entries are continuous and
-// entries[0].Index > ms.entries[0].Index
+// Appends `entries`, replacing those held from the first one's index on and skipping
+// those already compacted. Panics if they would leave a gap.
 pub fn (ms: mut MemoryStorage)->append(entries: []raftpb::Entry) !StorageError {
     if entries.len() == 0 {
         return
@@ -270,11 +219,9 @@ pub fn (ms: mut MemoryStorage)->append(entries: []raftpb::Entry) !StorageError {
     let first: u64 = ms.first_log_index()
     let last: u64 = entries[0].get_index() + u64(entries.len()) - 1
 
-    // shortcut if there is no new entry.
     if last < first {
         return
     }
-    // truncate compacted entries
     let skip: usize
     if first > entries[0].get_index() {
         skip = usize(first - entries[0].get_index())

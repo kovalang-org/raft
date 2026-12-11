@@ -18,15 +18,16 @@ import std
 import raft::raftpb
 import raft::tracker
 
-// Status contains information about this Raft peer and its view of the system.
-// The Progress is only populated on the leader.
+// A copy of a node's state and its view of the group.
 pub struct Status implements std::Equality, std::Format {
     pub basic: BasicStatus,
+    // The voters and learners.
     pub config: tracker::Config,
+    // Each replica's progress, by ID; empty unless the node leads.
     pub progress: Map<u64, tracker::Progress>,
 }
 
-// BasicStatus contains basic information about the Raft peer. It does not allocate.
+// A node's own state, without the replicas' progress.
 pub struct BasicStatus implements std::Equality {
     pub id: u64,
 
@@ -35,6 +36,7 @@ pub struct BasicStatus implements std::Equality {
 
     pub applied: u64,
 
+    // The node leadership is being handed to, or `NONE`.
     pub lead_transferee: u64,
 }
 
@@ -56,21 +58,19 @@ fn (r: Raft<S>).get_basic_status() BasicStatus {
     }
 }
 
-// getStatus gets a copy of the current raft status.
 fn (r: Raft<S>).get_status() Status {
     let basic: BasicStatus = r.get_basic_status()
     var progress = Map<u64, tracker::Progress>.new()
     if basic.soft_state.raft_state == StateType.Leader {
         progress = r.get_progress_copy()
     }
-    // Go's Config.Clone leaves AutoLeave unset.
+    // Upstream's clone of a Config leaves auto_leave false.
     var config: tracker::Config = r.trk.config.clone()
     config.auto_leave = false
     return Status{ basic: basic, config: own config, progress: own progress }
 }
 
-// MarshalJSON translates the raft status into JSON.
-// TODO: try to simplify this by introducing ID type into raft
+// IDs in hex, progress in ID order.
 pub fn (s: Status).marshal_json() String {
     var j = "{\"id\":\"${s.basic.id:x}\",\"term\":${s.basic.hard_state.get_term()},\"vote\":\"${s.basic.hard_state.get_vote():x}\",\"commit\":${s.basic.hard_state.get_commit()},\"lead\":\"${s.basic.soft_state.lead:x}\",\"raftState\":${quote("${s.basic.soft_state.raft_state}")},\"applied\":${s.basic.applied},\"progress\":{"
 
@@ -92,6 +92,7 @@ pub fn (s: Status).marshal_json() String {
     return j
 }
 
+// Prints `marshal_json()`.
 pub fn (s: Status).format(out: mut String) {
     out->append(s.marshal_json())
 }

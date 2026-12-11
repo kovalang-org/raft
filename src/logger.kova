@@ -17,18 +17,20 @@
 import std
 import std::mem
 
-// The level of a log line, lowest first. `None` is only a Logger's level: it
-// keeps nothing.
+// The level of a log line, lowest first.
 pub enum LogLevel implements std::Equality, std::Format {
     Debug,
     Info,
     Warn,
     Error,
+    // Raft panics rather than log at this level; as a `Logger`'s level, it drops all of
+    // raft's lines.
     Fatal,
+    // Only a `Logger`'s level: it keeps nothing.
     None,
 }
 
-// The name a line starts with, as upstream's loggers print it.
+// The upper-case name: `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL`, `NONE`.
 pub fn (l: LogLevel).format(out: mut String) {
     match l {
         LogLevel.Debug => out->append("DEBUG")
@@ -51,34 +53,31 @@ fn (l: LogLevel).rank() u8 {
     }
 }
 
-// One logged line.
 pub struct LogLine implements std::Equality, std::Format {
     pub level: LogLevel,
+    // The message, without a level or a newline.
     pub text: String,
 }
 
-// `INFO: text`, as DefaultLogger's header.
+// `INFO: text`.
 pub fn (l: LogLine).format(out: mut String) {
     out->append("${l.level}: ${l.text}")
 }
 
-// Logger collects raft's log lines for the application to print. Kova has no
-// ambient I/O, so it can't write to stderr itself: the application takes the
-// lines (`take`) and prints them with its own `io`, as often as it likes.
-// Upstream's Panic and Fatal are `panic(...)` at the call site.
+// Collects the lines raft logs. Raft holds no `io`, so the application takes the lines
+// (`take`) and prints them itself, as often as it likes.
 pub struct Logger {
-    // Lines below this level are dropped: Info by default, as DefaultLogger
-    // without EnableDebug.
+    // Lines below this level are dropped.
     pub level: LogLevel = LogLevel.Info,
     pending: List<LogLine>,
 }
 
-// A logger keeping Info and above, as upstream's default logger.
+// Keeps Info and above.
 pub fn Logger.new() Logger {
     return Logger{ pending: List<LogLine>.new(), .. }
 }
 
-// A logger keeping nothing, as upstream's discardLogger.
+// Keeps nothing.
 pub fn Logger.discard() Logger {
     return Logger{ level: LogLevel.None, pending: List<LogLine>.new() }
 }
@@ -103,18 +102,19 @@ pub fn (l: mut Logger)->error(text: own String) {
     l->log(LogLevel.Error, own text)
 }
 
+// Keeps `text` if `level` is at or above the logger's.
 pub fn (l: mut Logger)->log(level: LogLevel, text: own String) {
     if level.rank() >= l.level.rank() {
         l.pending->push(LogLine{ level: level, text: own text })
     }
 }
 
-// The lines logged since the last take, oldest first.
+// The lines logged since the last `take`, oldest first.
 pub fn (l: Logger).lines() []LogLine in l {
     return l.pending
 }
 
-// Hands over the lines logged since the last take, oldest first, and forgets them.
+// Hands over the lines logged since the last `take`, oldest first, and forgets them.
 pub fn (l: mut Logger)->take() List<LogLine> {
     return mem::replace(mut l.pending, List<LogLine>.new())
 }

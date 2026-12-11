@@ -14,7 +14,5 @@
 //
 // Ported to Kova from etcd-io/raft state_trace_nop.go; modified.
 
-// The build without the TLA+ state tracer (Go's `!with_tla`): the tracer
-// (state_trace.go) isn't ported, so neither are its hooks, which this build
-// makes no-ops (traceInitState, traceSendMessage, …), nor Config.TraceLogger.
+// Always false: this port has no TLA+ state tracer.
 pub const STATE_TRACE_DEPLOYED: bool = false

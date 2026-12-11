@@ -17,7 +17,6 @@
 import std
 import raft::raftpb
 
-// Why Bootstrap refuses; each formats as upstream's error text.
 pub enum BootstrapError implements std::Error, std::Equality, std::Format {
     NoPeers,
     NonemptyStorage,
@@ -35,13 +34,12 @@ pub fn (e: BootstrapError).format(out: mut String) {
     }
 }
 
-// Bootstrap initializes the RawNode for first use by appending configuration
-// changes for the supplied peers. This method returns an error if the Storage
-// is nonempty.
+// Starts a new group with `peers` as its voters: logs one AddNode entry per peer at
+// term 1, commits them and puts them into effect; the next `ready()` asks the
+// application to persist and apply them. Refused unless the storage is empty.
 //
-// It is recommended that instead of calling this method, applications bootstrap
-// their state manually by setting up a Storage that has a first index > 1 and
-// which stores the desired ConfState as its InitialState.
+// Prefer, instead, a storage set up with a first index above 1 and the wanted
+// `ConfState` as its `initial_state()`.
 pub fn (rn: mut RawNode<S>)->bootstrap(peers: []Peer) !BootstrapError {
     if peers.len() == 0 {
         return BootstrapError.NoPeers
@@ -55,13 +53,8 @@ pub fn (rn: mut RawNode<S>)->bootstrap(peers: []Peer) !BootstrapError {
         return BootstrapError.NonemptyStorage
     }
 
-    // We've faked out initial entries above, but nothing has been
-    // persisted. Start with an empty HardState (thus the first Ready will
-    // emit a HardState update for the app to persist).
     rn.prev_hard_st = raftpb::HardState{ .. }
 
-    // TODO(tbg): remove StartNode and give the application the right tools to
-    // bootstrap the initial membership in a cleaner way.
     rn.raft->become_follower(1, NONE)
     var ents = List<raftpb::Entry>.new()
     for i, peer in peers {
@@ -82,18 +75,6 @@ pub fn (rn: mut RawNode<S>)->bootstrap(peers: []Peer) !BootstrapError {
     }
     rn.raft.raft_log->append(ents, mut rn.raft.logger)
 
-    // Now apply them, mainly so that the application can call Campaign
-    // immediately after StartNode in tests. Note that these nodes will
-    // be added to raft twice: here and when the application's Ready
-    // loop calls ApplyConfChange. The calls to addNode must come after
-    // all calls to raftLog.append so progress.next is set after these
-    // bootstrapping entries (it is an error if we try to append these
-    // entries since they have already been committed).
-    // We do not set raftLog.applied so the application will be able
-    // to observe all conf changes via Ready.CommittedEntries.
-    //
-    // TODO(bdarnell): These entries are still unstable; do we need to preserve
-    // the invariant that committed < unstable?
     rn.raft.raft_log.committed = u64(ents.len())
     for peer in peers {
         let cc = raftpb::ConfChange{ type: raftpb::ConfChangeType.AddNode, node_id: peer.id, .. }

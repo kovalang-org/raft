@@ -17,12 +17,12 @@
 import std::utf8
 import raft::raftpb
 
-// Go's json.Marshal of a StateType: its name, quoted.
+// Its name as a JSON string: `"StateLeader"`.
 pub fn (st: StateType).marshal_json() String {
     return quote("${st}")
 }
 
-// Go's isLocalMsg table.
+// Whether messages of this type stay within a node, never sent between peers.
 pub fn is_local_msg(msgt: raftpb::MessageType) bool {
     match msgt {
         raftpb::MessageType.MsgHup,
@@ -38,7 +38,6 @@ pub fn is_local_msg(msgt: raftpb::MessageType) bool {
     }
 }
 
-// Go's isResponseMsg table.
 pub fn is_response_msg(msgt: raftpb::MessageType) bool {
     match msgt {
         raftpb::MessageType.MsgAppResp,
@@ -53,11 +52,11 @@ pub fn is_response_msg(msgt: raftpb::MessageType) bool {
     }
 }
 
+// Whether `id` is a local storage thread: `LOCAL_APPEND_THREAD` or `LOCAL_APPLY_THREAD`.
 pub fn is_local_msg_target(id: u64) bool {
     return id == LOCAL_APPEND_THREAD || id == LOCAL_APPLY_THREAD
 }
 
-// voteResponseType maps vote and prevote message types to their corresponding responses.
 fn vote_resp_msg_type(msgt: raftpb::MessageType) raftpb::MessageType {
     match msgt {
         raftpb::MessageType.MsgVote => return raftpb::MessageType.MsgVoteResp
@@ -66,6 +65,7 @@ fn vote_resp_msg_type(msgt: raftpb::MessageType) raftpb::MessageType {
     }
 }
 
+// `Term:2 Vote:1 Commit:5`, without `Vote` when it is 0.
 pub fn describe_hard_state(hs: raftpb::HardState) String {
     var buf = "Term:${hs.get_term()}"
     if hs.get_vote() != 0 {
@@ -75,19 +75,23 @@ pub fn describe_hard_state(hs: raftpb::HardState) String {
     return buf
 }
 
+// `Lead:1 State:StateLeader`.
 pub fn (ss: SoftState).describe() String {
     return "Lead:${ss.lead} State:${ss.raft_state}"
 }
 
+// `Voters:[1 2] VotersOutgoing:[] Learners:[3] LearnersNext:[] AutoLeave:false`.
 pub fn describe_conf_state(state: raftpb::ConfState) String {
     return "Voters:[${state.voters.join(" ")}] VotersOutgoing:[${state.voters_outgoing.join(" ")}] Learners:[${state.learners.join(" ")}] LearnersNext:[${state.learners_next.join(" ")}] AutoLeave:${state.get_auto_leave()}"
 }
 
+// `Index:… Term:… ConfState:…`, the last as `describe_conf_state`.
 pub fn describe_snapshot(snap: raftpb::Snapshot) String {
     let m: raftpb::SnapshotMetadata = snap.metadata
     return "Index:${m.get_index()} Term:${m.get_term()} ConfState:${describe_conf_state(m.conf_state)}"
 }
 
+// A description over several lines, or `<empty Ready>`; `f` as for `describe_entry`.
 pub fn (rd: Ready).describe(f: ?EntryFormatter) String {
     var buf = ""
     if rd.soft_state != null {
@@ -129,12 +133,11 @@ pub fn (rd: Ready).describe(f: ?EntryFormatter) String {
     return "<empty Ready>"
 }
 
-// EntryFormatter can be implemented by the application to provide human-readable formatting
-// of entry data. Null is a valid EntryFormatter and will use a default format.
+// Turns entry data into readable text for the `describe_*` functions.
 pub type EntryFormatter = fn([]u8) String
 
-// DescribeMessage returns a concise human-readable description of a
-// Message for debugging.
+// `1->2 MsgApp Term:1 Log:1/5` (IDs in hex), then the other fields that are set;
+// several entries, and responses, on lines of their own.
 pub fn describe_message(m: raftpb::Message, f: ?EntryFormatter) String {
     return describe_message_with_indent("", m, f)
 }
@@ -182,8 +185,8 @@ fn describe_target(id: u64) String {
     }
 }
 
-// DescribeEntry returns a concise human-readable description of an
-// Entry for debugging.
+// `term/index type data`, conf changes decoded; other data through `f`, or `quote`
+// when `f` is null.
 pub fn describe_entry(e: raftpb::Entry, f: ?EntryFormatter) String {
     let formatted: String
     match e.get_type() {
@@ -221,9 +224,8 @@ pub fn describe_entry(e: raftpb::Entry, f: ?EntryFormatter) String {
     return "${e.get_term()}/${e.get_index()} ${e.get_type()}"
 }
 
-// DescribeConfChange returns a deterministic, human-readable representation of
-// a ConfChangeI. It avoids using the proto text format (which adds random extra
-// spaces via detrand, producing unstable output across architectures/builds).
+// `transition:ConfChangeTransitionAuto changes:{type:ConfChangeAddNode node_id:3}`,
+// then `context:` if it is set.
 pub fn describe_conf_change(cc: raftpb::ConfChangeI) String {
     let cv2: raftpb::ConfChangeV2 = cc.as_v2()
     var b = "transition:${cv2.get_transition()}"
@@ -236,8 +238,7 @@ pub fn describe_conf_change(cc: raftpb::ConfChangeI) String {
     return b
 }
 
-// DescribeEntries calls DescribeEntry for each Entry, adding a newline to
-// each.
+// `describe_entry` of each, a line each.
 pub fn describe_entries(ents: []raftpb::Entry, f: ?EntryFormatter) String {
     var buf = ""
     for e in ents {
@@ -246,8 +247,6 @@ pub fn describe_entries(ents: []raftpb::Entry, f: ?EntryFormatter) String {
     return buf
 }
 
-// entryEncodingSize represents the protocol buffer encoding size of one or more
-// entries.
 type EntryEncodingSize = u64
 
 fn ents_size(ents: []raftpb::Entry) EntryEncodingSize {
@@ -258,10 +257,6 @@ fn ents_size(ents: []raftpb::Entry) EntryEncodingSize {
     return size
 }
 
-// limitSize returns the longest prefix of the given entries slice, such that
-// its total byte size does not exceed maxSize. Always returns a non-empty slice
-// if the input is non-empty, so, as an exception, if the size of the first
-// entry exceeds maxSize, a non-empty slice with just this entry is returned.
 fn limit_size(ents: []raftpb::Entry, max_size: EntryEncodingSize) []raftpb::Entry in ents {
     if ents.len() == 0 {
         return ents
@@ -276,18 +271,12 @@ fn limit_size(ents: []raftpb::Entry, max_size: EntryEncodingSize) []raftpb::Entr
     return ents
 }
 
-// entryPayloadSize represents the size of one or more entries' payloads.
-// Notably, it does not depend on its Index or Term. Entries with empty
-// payloads, like those proposed after a leadership change, are considered
-// to be zero size.
 type EntryPayloadSize = u64
 
-// payloadSize is the size of the payload of the provided entry.
 fn payload_size(e: raftpb::Entry) EntryPayloadSize {
     return u64(e.get_data().len())
 }
 
-// payloadsSize is the size of the payloads of the provided entries.
 fn payloads_size(ents: []raftpb::Entry) EntryPayloadSize {
     var s: EntryPayloadSize = 0
     for e in ents {
@@ -303,7 +292,7 @@ fn assert_conf_states_equivalent(cs1: raftpb::ConfState, cs2: raftpb::ConfState)
     }
 }
 
-// Go's `%q` of a byte slice (strconv.Quote): a double-quoted string with Go escapes.
+// `data` in double quotes, escaping what isn't printable UTF-8: `\n`, `\x80`, `\u200b`.
 pub fn quote(data: []u8) String {
     var out = "\""
     var i: usize = 0
@@ -350,8 +339,6 @@ fn quote_ascii(out: mut String, b: u8) {
     }
 }
 
-// Whether `d`, decoded at the start of `rest`, is a rune, not std::utf8's replacement
-// for a broken sequence (surrogates included), which Go escapes a byte at a time.
 fn is_valid_rune(rest: []u8, d: utf8::Decoded) bool {
     if d.code_point != utf8::REPLACEMENT_CHARACTER {
         return true
@@ -359,9 +346,6 @@ fn is_valid_rune(rest: []u8, d: utf8::Decoded) bool {
     return d.encoded_length == 3 && rest[0] == 0xef && rest[1] == 0xbf && rest[2] == 0xbd
 }
 
-// Go's unicode.IsPrint (Unicode 15.0) for a code point above ASCII: false for C1
-// controls, separators other than ' ', format characters and private use; true
-// otherwise, unassigned code points included (Go: false; no Unicode tables here).
 fn is_print(cp: u32) bool {
     match cp {
         0x80..=0xa0,
