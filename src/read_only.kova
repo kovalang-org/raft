@@ -15,6 +15,8 @@
 // Ported to Kova from etcd-io/raft read_only.go; modified.
 
 import std
+import raft::quorum
+import raft::raftpb
 
 // ReadState provides state for read only query.
 // It's caller's responsibility to call ReadIndex first before getting
@@ -24,4 +26,83 @@ import std
 pub struct ReadState implements std::Equality {
     pub index: u64,
     pub request_ctx: List<u8>,
+}
+
+struct ReadIndexRequest {
+    req: raftpb::Message,
+    index: u64,
+}
+
+struct ReadOnly implements quorum::AckedIndexer {
+    option: ReadOnlyOption,
+    acks: Map<u64, u64>,
+
+    unconfirmed_reads: List<ReadIndexRequest>,
+    // Number of readIndexRequests that were confirmed in the past by this
+    // readOnly, which were removed from the beginning of `unconfirmedReads`.
+    confirmed_reads: u64,
+}
+
+fn ReadOnly.new(option: ReadOnlyOption) ReadOnly {
+    return ReadOnly{
+        option: option,
+        acks: Map<u64, u64>.new(),
+        unconfirmed_reads: List<ReadIndexRequest>.new(),
+        confirmed_reads: 0,
+    }
+}
+
+// addRequest adds a read only request into the `readOnly`.
+// `commitIndex` is the commit index of the raft state machine when it received
+// the read only request.
+// `req` is the original read only request message from the local or remote node.
+fn (ro: mut ReadOnly)->add_request(commit_index: u64, req: own raftpb::Message) {
+    ro.unconfirmed_reads->push(ReadIndexRequest{ req: own req, index: commit_index })
+}
+
+// recvAck notifies the `readOnly` of an acknowledgment of a heartbeat response.
+fn (ro: mut ReadOnly)->recv_ack(from: u64, ctx: []u8) {
+    if ctx.len() != 0 {
+        let acked: u64 = u64.from_little_endian(ctx[..<8])
+        let prev: ?u64 = ro.acks.get(from)
+        if prev == null || prev < acked {
+            ro.acks->put(from, acked)
+        }
+    }
+}
+
+// AckedIndex allows for using `CommittedIndex` in `maybeAdvance`.
+fn (ro: ReadOnly).acked_index(voter_id: u64) ?quorum::Index {
+    return ro.acks.get(voter_id)
+}
+
+// maybeAdvance uses the existing acknowledgements and current raft
+// configuration to confirm and return as many unconfirmed reads as possible.
+fn (ro: mut ReadOnly)->maybe_advance(c: quorum::JointConfig) List<ReadIndexRequest> {
+    // Use `CommittedIndex` to figure out how many reads are now confirmed.
+    let new_confirmed_reads: u64 = c.committed_index(ro)
+    if new_confirmed_reads <= ro.confirmed_reads {
+        return List<ReadIndexRequest>.new()
+    }
+    let n: usize = usize(new_confirmed_reads - ro.confirmed_reads)
+    var read_states = List<ReadIndexRequest>.new()
+    for _ in 0..<n {
+        let req: ?ReadIndexRequest = ro.unconfirmed_reads->pop_first()
+        if req != null {
+            read_states->push(own req)
+        }
+    }
+    ro.confirmed_reads = new_confirmed_reads
+    return read_states
+}
+
+// heartbeatCtx returns the `Context` that should be sent in order to confirm
+// all currently unconfirmed reads.
+fn (ro: ReadOnly).heartbeat_ctx() ?List<u8> {
+    if ro.unconfirmed_reads.len() == 0 {
+        return null
+    }
+    let unconfirmed_read_position: u64 = ro.confirmed_reads + u64(ro.unconfirmed_reads.len())
+    let enc_last_index: [8]u8 = u64.to_little_endian(unconfirmed_read_position)
+    return List<u8>.from(enc_last_index)
 }

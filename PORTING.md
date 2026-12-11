@@ -118,6 +118,23 @@ raft (root):
 - `scan(lo, hi, pageSize, func([]*pb.Entry) error) error` → `iterator scan(lo, hi, page_size)` yielding each page: an anonymous function can't change the caller's locals, which the only caller's callback does. Its `errBreak` → `break`; its errors (which that caller turns into a panic) → a panic.
 - `allEntries`' retry after a racing compaction → none (no concurrent compaction): any error panics.
 - Test helper `index(i).terms(…)`, `termRange` → `from_index(i).terms([…])`, `term_range` (a test helper's name can't also name a local in the module's test files, and `index` names many). `t.Run` cases that panic → one `panics` test each, named as Go's subtest (`TestCommitTo/2`, `TestSlice/#02`).
+- `raft` → `Raft<S: Storage>`, generic as the log it owns; `newRaft(c)` → `Raft<S>.new(own c)` (`attach` would make a function taking the config first a method of the config). Tests reach the storage, which Go shares with the node, as `r.raft_log.storage`.
+- `Config.Storage` → `storage: S`, moved into the node; `validate()`'s nil-storage check → none. `Config.Logger` (nil: the default) → `logger: ?Logger` (null: `Logger.new()`), the node's from then on. `ElectionTick`, `HeartbeatTick`, `MaxInflightMsgs` (`int`) → `i64`. `TraceLogger` → none (the tracer isn't ported).
+- `globalRand` (a process-wide cryptographic source) → the node's own `random::PredictableGenerator`, seeded by the new `Config.seed` xor the node's ID: Kova has no ambient randomness. An application wanting upstream's unpredictability passes `random::seed(io)`.
+- `ErrProposalDropped` → `StepError.ProposalDropped`; `validate()`'s errors → `ConfigError`, formatting as Go's text.
+- `ReadOnlySafe`, `ReadOnlyLeaseBased` → `ReadOnlyOption.Safe`, `.LeaseBased`; `CampaignType` (a string) → an enum, `[]byte(campaignTransfer)` → `CAMPAIGN_TRANSFER`; `numStates` (a loop bound) → `ALL_STATES`.
+- `r.step`, `r.tick` (function fields set per role) → `step_fn`, `tick_fn`, called through `r->step(m)`, `r->tick()` (a field can't share a method's name); `stepLeader(r, m)`, … → `r->step_leader(m)`, … (`attach`); `stepFunc` → the function type written out (a type alias takes no type parameters).
+- `Step(m *pb.Message)` → `step(m: raftpb::Message)`, reading `m`; where Go changes it (stepLeader blanking a refused conf change, stepFollower setting `To` to forward) → a copy.
+- `pr := r.trk.Progress[id]` kept across calls that send or change the node → fetched again after them (a writable view into the tracker blocks other calls on the node); `maybeSendSnapshot(to, pr)` → `maybe_send_snapshot(to)`; stepLeader's `MsgAppResp` case → `handle_append_response(m)`, which returns where Go's nested `if`s end.
+- Messages kept by the node (`pendingReadIndexMessages`, read-only requests) → copies of the stepped message.
+- `hasLeader` (called only by node.go) → none. `confChangeToMsg` (node.go, not ported otherwise) → `conf_change_to_msg(c)` in `node.kova`, without the error (see `marshal_conf_change`).
+- restore's `%v` / `%+v` of a `ConfState` (in a warning and a panic, never in a scenario) → `describe_conf_state(cs)`.
+- `readOnly` (by pointer) → `ReadOnly`, a field of the node; `readIndexRequest` pointers → values moved out of `unconfirmed_reads` by `maybe_advance`; `heartbeatCtx`'s nil → null; `AckedIndex` → `acked_index` (`implements quorum::AckedIndexer`).
+- `getStatus(r)`, `getBasicStatus(r)`, `getProgressCopy(r)` → `r.get_status()`, … (`attach`). `Status` embeds `BasicStatus`, which embeds `*pb.HardState` and `SoftState` → fields `basic`, `hard_state`, `soft_state` (`s.Term` → `s.basic.hard_state.get_term()`). `String`/`MarshalJSON` → `Format` / `marshal_json()`, its progress in ID order (Go's map order is random).
+- `state_trace_nop.go` → its `STATE_TRACE_DEPLOYED`; the hooks it makes no-ops (`traceInitState`, `traceSendMessage`, …) → none.
+- Test `stateMachine` interface (`*raft`, `*blackHole`) → `enum StateMachine { Node{ r }, BlackHole }`; `newNetwork(nil, nopStepper, a)` → `new_network(own List<?StateMachine>)` (null: a new node); `nt.peers[id].(*raft)` → `nt.raft(id)`, `nt->raft_mut(id)`; `nt.storage[id]` → that node's own storage. A node the test also keeps (Go shares the pointer) is moved into the network and reached through it.
+- Test `configFunc func(*Config)` → `?fn(mut Config<MemoryStorage>)`; `msgHook` → `?fn(raftpb::Message) bool` (a stored function is a named one); `withPeers(…)`, `withLearners(…)` (closures) → `with_peers([…])` values of `TestMemoryStorageOption`; the network's `rand.Float64()` → its own `PredictableGenerator`; `nt.t = t` (logs each message) → none.
+- Test `nextEnts(r, s)` → `next_ents(mut r)` (`s` is `r`'s storage); `fakeStep`, which sets a captured flag → `fake_step`, which panics (a stored function captures nothing). `TestLeaderTransferAfterSnapshot`'s `msgHook`, which keeps the message it drops → `drop_app_resp_from_3`, and the test builds that message again.
 
 rafttest:
 
@@ -125,7 +142,7 @@ rafttest:
 
 - `node.go`, `rafttest/node.go`, `rafttest/network.go` and their tests (`node_test.go`, `node_util_test.go`, `rafttest/node_test.go`, `rafttest/network_test.go`): the goroutine wrapper; the API is `RawNode`, as in raft-rs. `node.go`'s types the rest uses (`SoftState`, `Ready`, `IsEmptyHardState`, `IsEmptySnap`) are in `src/node.kova`.
 - Go benchmarks: `node_bench_test.go`, `quorum/bench_test.go`, `rafttest/node_bench_test.go`, the `Benchmark*` functions in other test files.
-- The TLA+ spec (`tla/`).
+- The TLA+ spec (`tla/`) and its tracer (`state_trace.go`, built `with_tla`).
 - datadriven: `subtest` directives (a clear panic), `Retry`, `MaybeScanArgs`, `ClearResults`, verbose logging: upstream's raft doesn't use them.
 - raftpb: `TestProtoMemorySizes` (`raft_test.go`): Go's in-memory struct sizes; Kova's struct layout is unspecified.
 - quorum: `VoteResult`'s `VoteResult(n)` text for values outside the enum (an enum has none).
@@ -136,7 +153,7 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 
 | Package | Go | Kova | Go tests | Kova tests |
 |---|---:|---:|---:|---:|
-| raft | 4442 | 1640 | 7517 | 2673 |
+| raft | 4442 | 4072 | 7517 | 5284 |
 | raftpb | 1352 | 1006 | 185 | 516 |
 | quorum | 274 | 270 | 404 | 424 |
 | tracker | 664 | 640 | 396 | 463 |

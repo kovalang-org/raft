@@ -1,0 +1,18 @@
+import std::testing
+
+// Not upstream: Go has no status test; this checks the text against MarshalJSON's format.
+test "Status prints as upstream's MarshalJSON" {
+    var r: Raft<MemoryStorage> = new_test_raft(
+        1,
+        5,
+        1,
+        new_test_memory_storage([with_peers([1, 2])]),
+    )
+    r->become_candidate()
+    r->become_leader()
+    let s: Status = r.get_status()
+    testing::expect_eq(
+        "${s}",
+        "{\"id\":\"1\",\"term\":1,\"vote\":\"1\",\"commit\":0,\"lead\":\"1\",\"raftState\":\"StateLeader\",\"applied\":0,\"progress\":{\"1\":{\"match\":0,\"next\":1,\"state\":\"StateReplicate\"},\"2\":{\"match\":0,\"next\":1,\"state\":\"StateProbe\"}},\"leadtransferee\":\"0\"}",
+    )
+}

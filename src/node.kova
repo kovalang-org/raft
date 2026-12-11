@@ -113,3 +113,15 @@ pub fn is_empty_hard_state(st: ?raftpb::HardState) bool {
 pub fn is_empty_snap(sp: ?raftpb::Snapshot) bool {
     return sp == null || sp.metadata.get_index() == 0
 }
+
+// confChangeToMsg wraps a conf change into the MsgProp proposing it; null
+// proposes leaving a joint configuration. Go's error (from marshaling) can't
+// happen: see raftpb's marshal_conf_change.
+fn conf_change_to_msg(c: ?raftpb::ConfChangeI) raftpb::Message {
+    return raftpb::Message{
+        type: raftpb::MessageType.MsgProp,
+        entries: List<raftpb::Entry>.from([raftpb::marshal_conf_change(c)]),
+        responses: List<raftpb::Message>.new(),
+        ..
+    }
+}

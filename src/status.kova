@@ -1,0 +1,97 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft status.go; modified.
+
+import std
+import raft::raftpb
+import raft::tracker
+
+// Status contains information about this Raft peer and its view of the system.
+// The Progress is only populated on the leader.
+pub struct Status implements std::Equality, std::Format {
+    pub basic: BasicStatus,
+    pub config: tracker::Config,
+    pub progress: Map<u64, tracker::Progress>,
+}
+
+// BasicStatus contains basic information about the Raft peer. It does not allocate.
+pub struct BasicStatus implements std::Equality {
+    pub id: u64,
+
+    pub hard_state: raftpb::HardState,
+    pub soft_state: SoftState,
+
+    pub applied: u64,
+
+    pub lead_transferee: u64,
+}
+
+fn (r: Raft<S>).get_progress_copy() Map<u64, tracker::Progress> {
+    var m = Map<u64, tracker::Progress>.new()
+    for id in r.trk.visit() {
+        m->put(id, r.trk.progress.at(id).clone())
+    }
+    return m
+}
+
+fn (r: Raft<S>).get_basic_status() BasicStatus {
+    return BasicStatus{
+        id: r.id,
+        hard_state: r.hard_state(),
+        soft_state: r.soft_state(),
+        applied: r.raft_log.applied,
+        lead_transferee: r.lead_transferee,
+    }
+}
+
+// getStatus gets a copy of the current raft status.
+fn (r: Raft<S>).get_status() Status {
+    let basic: BasicStatus = r.get_basic_status()
+    var progress = Map<u64, tracker::Progress>.new()
+    if basic.soft_state.raft_state == StateType.Leader {
+        progress = r.get_progress_copy()
+    }
+    // Go's Config.Clone leaves AutoLeave unset.
+    var config: tracker::Config = r.trk.config.clone()
+    config.auto_leave = false
+    return Status{ basic: basic, config: own config, progress: own progress }
+}
+
+// MarshalJSON translates the raft status into JSON.
+// TODO: try to simplify this by introducing ID type into raft
+pub fn (s: Status).marshal_json() String {
+    var j = "{\"id\":\"${s.basic.id:x}\",\"term\":${s.basic.hard_state.get_term()},\"vote\":\"${s.basic.hard_state.get_vote():x}\",\"commit\":${s.basic.hard_state.get_commit()},\"lead\":\"${s.basic.soft_state.lead:x}\",\"raftState\":${quote("${s.basic.soft_state.raft_state}")},\"applied\":${s.basic.applied},\"progress\":{"
+
+    if s.progress.len() == 0 {
+        j->append("},")
+    } else {
+        for i, e in s.progress.entries() {
+            if i > 0 {
+                j->append(",")
+            }
+            j->append(
+                "\"${e.key:x}\":{\"match\":${e.value.matched},\"next\":${e.value.next},\"state\":${quote("${e.value.state}")}}",
+            )
+        }
+        j->append("},")
+    }
+
+    j->append("\"leadtransferee\":\"${s.basic.lead_transferee:x}\"}")
+    return j
+}
+
+pub fn (s: Status).format(out: mut String) {
+    out->append(s.marshal_json())
+}
