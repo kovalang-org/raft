@@ -16,12 +16,6 @@
 
 import std::random
 
-// TestQuick uses quickcheck to heuristically assert that the main
-// implementation of (MajorityConfig).CommittedIndex agrees with a "dumb"
-// alternative version.
-//
-// Go's quick.CheckEqual with MaxCount 50000 (its one subtest, majority_commit):
-// 50000 random inputs from a fixed seed.
 test "TestQuick" {
     var rng = random::PredictableGenerator.new(1)
     for i in 0..<50000 {
@@ -35,11 +29,7 @@ test "TestQuick" {
     }
 }
 
-// smallRandIdxMap returns a reasonably sized map of ids to commit indexes.
-
 fn small_rand_idx_map(rng: mut random::PredictableGenerator) Map<u64, Index> {
-    // Hard-code a reasonably small size here (quick will hard-code 50, which
-    // is not useful here).
     let size: usize = 10
 
     let n: usize = rng->below(size)
@@ -63,7 +53,6 @@ fn member_map(rng: mut random::PredictableGenerator) Set<u64> {
     return mm
 }
 
-// This is an alternative implementation of (MajorityConfig).CommittedIndex(l).
 fn (c: MajorityConfig).alternative_majority_committed_index(l: AckedIndexer) Index {
     if c.ids.len() == 0 {
         return u64.MAX
@@ -77,7 +66,6 @@ fn (c: MajorityConfig).alternative_majority_committed_index(l: AckedIndexer) Ind
         }
     }
 
-    // Build a map from index to voters who have acked that or any higher index.
     var idx_to_votes = Map<Index, usize>.new()
     for idx in id_to_idx.values() {
         idx_to_votes->put(idx, 0)
@@ -96,7 +84,6 @@ fn (c: MajorityConfig).alternative_majority_committed_index(l: AckedIndexer) Ind
         }
     }
 
-    // Find the maximum index that has achieved quorum.
     let q: usize = c.ids.len() / 2 + 1
     var max_quorum_idx: Index = 0
     for e in idx_to_votes.entries() {

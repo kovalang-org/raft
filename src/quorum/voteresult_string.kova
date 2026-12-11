@@ -1,6 +1,6 @@
 // Ported to Kova from etcd-io/raft quorum/voteresult_string.go; modified.
 
-// Upstream's stringer output: `VotePending`, `VoteLost`, `VoteWon`.
+// Prints `VotePending`, `VoteLost` or `VoteWon`.
 pub fn (r: VoteResult).format(out: mut String) {
     match r {
         VoteResult.Pending => out->append("VotePending")

@@ -16,8 +16,7 @@
 
 import std
 
-// ConfChangeI abstracts over ConfChangeV2 and (legacy) ConfChange to allow
-// treating them in a unified manner.
+// A conf change in either format.
 pub enum ConfChangeI implements std::Equality {
     V1 {
         cc: ConfChange,
@@ -27,14 +26,11 @@ pub enum ConfChangeI implements std::Equality {
     },
 }
 
-// MarshalConfChange calls Marshal on the underlying ConfChange or ConfChangeV2
-// and returns the result as an Entry holding only it and the corresponding
-// EntryType.
+// An entry holding `c` marshalled, `type` saying which format. For null, a
+// `ConfChangeV2` entry with no `data`: an empty change, which the uncommitted-size
+// limit never refuses.
 pub fn marshal_conf_change(c: ?ConfChangeI) Entry {
     if c == null {
-        // A null data unmarshals into an empty ConfChangeV2 and has the benefit
-        // that appendEntry can never refuse it based on its size (which
-        // registers as zero).
         return Entry{ type: EntryType.ConfChangeV2, .. }
     }
     match c {
@@ -43,7 +39,7 @@ pub fn marshal_conf_change(c: ?ConfChangeI) Entry {
     }
 }
 
-// AsV2 returns a V2 configuration change carrying out the same operation.
+// The change as a `ConfChangeV2`, a copy.
 pub fn (c: ConfChangeI).as_v2() ConfChangeV2 {
     match c {
         ConfChangeI.V1 => return c.cc.as_v2()
@@ -51,7 +47,7 @@ pub fn (c: ConfChangeI).as_v2() ConfChangeV2 {
     }
 }
 
-// AsV1 returns the ConfChange, or null for a ConfChangeV2.
+// A copy of the `ConfChange`, or null for a `ConfChangeV2`.
 pub fn (c: ConfChangeI).as_v1() ?ConfChange {
     match c {
         ConfChangeI.V1 => return c.cc.clone()
@@ -59,26 +55,17 @@ pub fn (c: ConfChangeI).as_v1() ?ConfChange {
     }
 }
 
-// AsV2 returns a V2 configuration change carrying out the same operation.
+// The same change as a `ConfChangeV2`: one change, the same `context`.
 pub fn (c: ConfChange).as_v2() ConfChangeV2 {
     var changes = List<ConfChangeSingle>.new()
     changes->push(ConfChangeSingle{ type: c.get_type(), node_id: c.get_node_id() })
     return ConfChangeV2{ changes: own changes, context: c.context.clone(), .. }
 }
 
-// EnterJoint returns whether this config change will use Joint Consensus, which is
-// the case if it contains more than one change or if the use of Joint Consensus
-// was requested explicitly: null if not, else whether the Joint State will be left
-// automatically.
+// Null if the change uses no joint consensus (`Auto`, at most one change), else whether
+// Raft leaves the joint configuration by itself.
 pub fn (c: ConfChangeV2).enter_joint() ?bool {
-    // NB: in theory, more config changes could qualify for the "simple"
-    // protocol but it depends on the config on top of which the changes apply.
-    // For example, adding two learners is not OK if both nodes are part of the
-    // base config (i.e. two voters are turned into learners in the process of
-    // applying the conf change). In practice, these distinctions should not
-    // matter, so we keep it simple and use Joint Consensus liberally.
     if c.get_transition() != ConfChangeTransition.Auto || c.changes.len() > 1 {
-        // Use Joint Consensus.
         match c.get_transition() {
             ConfChangeTransition.Auto, ConfChangeTransition.JointImplicit => return true
             ConfChangeTransition.JointExplicit => return false
@@ -87,29 +74,29 @@ pub fn (c: ConfChangeV2).enter_joint() ?bool {
     return null
 }
 
-// LeaveJoint is true if the configuration change leaves a joint configuration.
-// This is the case if the ConfChangeV2 is zero, with the possible exception of
-// the Context field.
+// Whether the change leaves a joint configuration: no changes and `Auto`, whatever
+// its `context`.
 pub fn (c: ConfChangeV2).leave_joint() bool {
     return c.get_transition() == ConfChangeTransition.Auto && c.changes.len() == 0
 }
 
-// Why ConfChangesFromString refused its input; formats as Go's error text.
+// Why `conf_changes_from_string` refused its input.
 pub enum ConfChangesError implements std::Error, std::Format {
     // A token shorter than two bytes.
     UnknownToken {
         tok: String,
     },
-    // A token not starting with v, l, r or u.
+    // A token not starting with `v`, `l`, `r` or `u`.
     UnknownInput {
         tok: String,
     },
-    // A node ID that isn't a decimal u64.
+    // A node ID that isn't a decimal `u64`.
     BadNodeId {
         num: String,
     },
 }
 
+// `unknown token …`, `unknown input: …` or `strconv.ParseUint: parsing "…": …`.
 pub fn (e: ConfChangesError).format(out: mut String) {
     match e {
         ConfChangesError.UnknownToken => out->append("unknown token ${e.tok}")
@@ -135,12 +122,8 @@ fn all_digits(s: String) bool {
     return true
 }
 
-// ConfChangesFromString parses a Space-delimited sequence of operations into a
-// slice of ConfChangeSingle. The supported operations are:
-// - vn: make n a voter,
-// - ln: make n a learner,
-// - rn: remove n, and
-// - un: update n.
+// Parses space-separated changes: `v1` makes node 1 a voter, `l1` a learner, `r1`
+// removes it, `u1` updates it.
 pub fn conf_changes_from_string(s: String) List<ConfChangeSingle>!ConfChangesError {
     var ccs = List<ConfChangeSingle>.new()
     let trimmed: String = s.trim()
@@ -160,7 +143,7 @@ pub fn conf_changes_from_string(s: String) List<ConfChangeSingle>!ConfChangesErr
             _ => return ConfChangesError.UnknownInput{ tok: tok.clone() }
         }
         let num: String = tok[1..]
-        // Go's ParseUint takes no sign; u64.parse takes "-0".
+        // `u64.parse` takes `-0`; a node ID takes no sign.
         let id: ?u64 = u64.parse(num)
         if id == null || num[0] == '-' {
             return ConfChangesError.BadNodeId{ num: num.clone() }
@@ -170,7 +153,7 @@ pub fn conf_changes_from_string(s: String) List<ConfChangeSingle>!ConfChangesErr
     return ccs
 }
 
-// ConfChangesToString is the inverse to ConfChangesFromString.
+// The inverse of `conf_changes_from_string`.
 pub fn conf_changes_to_string(ccs: []ConfChangeSingle) String {
     var buf = ""
     for i, cc in ccs {

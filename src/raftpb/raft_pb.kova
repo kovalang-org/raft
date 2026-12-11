@@ -2,20 +2,17 @@
 
 import std
 
-// The protobuf messages of raft.proto (proto2). An optional field is `?T`, null when
-// unset, as Go's nil pointer: presence decides the encoded size. A repeated field is a
-// `List`. `get_x()` reads an optional scalar or bytes field, its zero value when unset.
-// `T.new()` is Go's zero value `T{}` for a message with a field that can't default.
-
+// What an entry's `data` holds.
 pub enum EntryType implements std::Equality, std::Hash, std::Format {
+    // Application data, or none: the empty entry a new leader appends.
     Normal,
-    // corresponds to pb.ConfChange
+    // A marshalled `ConfChange`.
     ConfChange,
-    // corresponds to pb.ConfChangeV2
+    // A marshalled `ConfChangeV2`.
     ConfChangeV2,
 }
 
-// The protobuf name, as Go's String.
+// The protobuf name: `EntryNormal`, `EntryConfChange`, `EntryConfChangeV2`.
 pub fn (t: EntryType).format(out: mut String) {
     match t {
         EntryType.Normal => out->append("EntryNormal")
@@ -24,7 +21,7 @@ pub fn (t: EntryType).format(out: mut String) {
     }
 }
 
-// The protobuf number, as Go's `EntryType(x)` conversion to int32.
+// The protobuf number.
 pub fn (t: EntryType).number() i32 {
     match t {
         EntryType.Normal => return 0
@@ -43,39 +40,62 @@ pub fn EntryType.from_number(n: i32) ?EntryType {
     }
 }
 
-// For description of different message types, see:
-// https://pkg.go.dev/go.etcd.io/raft/v3#hdr-MessageType
+// What a message asks or answers. Local: from the application or a timer to the node
+// itself, with `term` 0.
 pub enum MessageType implements std::Equality, std::Hash, std::Format {
+    // Local: start an election.
     MsgHup,
+    // Local, to the leader: send heartbeats.
     MsgBeat,
+    // Proposes `entries`; a follower forwards it to the leader.
     MsgProp,
+    // Leader to follower: `entries` to append after the entry at `index` of term
+    // `log_term`, and the leader's `commit`.
     MsgApp,
+    // Answers `MsgApp` or `MsgSnap`: the follower's log matches the leader's up to
+    // `index`; with `reject`, it doesn't at `index`, see `reject_hint`.
     MsgAppResp,
+    // A candidate asks for a vote, giving its last entry's `index` and `log_term`.
     MsgVote,
+    // Grants a vote, or refuses it with `reject`.
     MsgVoteResp,
+    // Leader to follower: install `snapshot`.
     MsgSnap,
+    // Leader to follower: the leader is alive; carries `commit`.
     MsgHeartbeat,
     MsgHeartbeatResp,
+    // Local, to the leader: a message to `from` wasn't delivered.
     MsgUnreachable,
+    // Local, to the leader: sending a snapshot to `from` finished, failed if `reject`.
     MsgSnapStatus,
+    // Local, to the leader: step down unless a quorum was active lately.
     MsgCheckQuorum,
+    // Asks the leader to hand leadership over to `from`.
     MsgTransferLeader,
+    // Leader to the transfer target: start an election at once.
     MsgTimeoutNow,
+    // Asks for an index safe for a linearizable read; `entries[0].data` is the
+    // request's context.
     MsgReadIndex,
+    // Answers `MsgReadIndex` with that `index`.
     MsgReadIndexResp,
+    // `MsgVote` in a pre-election, which raises no node's term.
     MsgPreVote,
     MsgPreVoteResp,
+    // To the local storage thread: persist `entries`, the hard state and `snapshot`,
+    // then deliver `responses`.
     MsgStorageAppend,
+    // From the local storage thread: written up to `index`, of term `log_term`.
     MsgStorageAppendResp,
+    // To the local apply thread: apply `entries`, then deliver `responses`.
     MsgStorageApply,
+    // From the local apply thread: `entries` applied.
     MsgStorageApplyResp,
+    // From the application, to a follower: forget the current leader.
     MsgForgetLeader,
-    // NOTE: when adding new message types, remember to update the isLocalMsg and
-    // isResponseMsg arrays in raft/util.go and update the corresponding tests in
-    // raft/util_test.go.
 }
 
-// The protobuf name, as Go's String.
+// The variant's name: `MsgApp`.
 pub fn (t: MessageType).format(out: mut String) {
     match t {
         MessageType.MsgHup => out->append("MsgHup")
@@ -105,7 +125,7 @@ pub fn (t: MessageType).format(out: mut String) {
     }
 }
 
-// The protobuf number, as Go's `MessageType(x)` conversion to int32.
+// The protobuf number.
 pub fn (t: MessageType).number() i32 {
     match t {
         MessageType.MsgHup => return 0
@@ -166,27 +186,20 @@ pub fn MessageType.from_number(n: i32) ?MessageType {
     }
 }
 
-// ConfChangeTransition specifies the behavior of a configuration change with
-// respect to joint consensus.
+// Whether and how a conf change uses joint consensus.
 pub enum ConfChangeTransition implements std::Equality, std::Hash, std::Format {
-    // Automatically use the simple protocol if possible, otherwise fall back
-    // to ConfChangeJointImplicit. Most applications will want to use this.
+    // The simple protocol when possible, else `JointImplicit`. What most
+    // applications want.
     Auto,
-    // Use joint consensus unconditionally, and transition out of them
-    // automatically (by proposing a zero configuration change).
-    //
-    // This option is suitable for applications that want to minimize the time
-    // spent in the joint configuration and do not store the joint configuration
-    // in the state machine (outside of InitialState).
+    // Joint consensus, left by Raft proposing an empty change once it can: for
+    // applications that keep the joint configuration short and don't store it.
     JointImplicit,
-    // Use joint consensus and remain in the joint configuration until the
-    // application proposes a no-op configuration change. This is suitable for
-    // applications that want to explicitly control the transitions, for example
-    // to use a custom payload (via the Context field).
+    // Joint consensus, left when the application proposes an empty change, which
+    // can carry its own `context`.
     JointExplicit,
 }
 
-// The protobuf name, as Go's String.
+// The protobuf name: `ConfChangeTransitionAuto`, ….
 pub fn (t: ConfChangeTransition).format(out: mut String) {
     match t {
         ConfChangeTransition.Auto => out->append("ConfChangeTransitionAuto")
@@ -195,7 +208,7 @@ pub fn (t: ConfChangeTransition).format(out: mut String) {
     }
 }
 
-// The protobuf number, as Go's `ConfChangeTransition(x)` conversion to int32.
+// The protobuf number.
 pub fn (t: ConfChangeTransition).number() i32 {
     match t {
         ConfChangeTransition.Auto => return 0
@@ -214,14 +227,18 @@ pub fn ConfChangeTransition.from_number(n: i32) ?ConfChangeTransition {
     }
 }
 
+// What a conf change does to its node.
 pub enum ConfChangeType implements std::Equality, std::Hash, std::Format {
+    // Makes the node a voter.
     AddNode,
     RemoveNode,
+    // Leaves the configuration as it is: an update only the application acts on.
     UpdateNode,
+    // Makes the node a learner.
     AddLearnerNode,
 }
 
-// The protobuf name, as Go's String.
+// The protobuf name: `ConfChangeAddNode`, ….
 pub fn (t: ConfChangeType).format(out: mut String) {
     match t {
         ConfChangeType.AddNode => out->append("ConfChangeAddNode")
@@ -231,7 +248,7 @@ pub fn (t: ConfChangeType).format(out: mut String) {
     }
 }
 
-// The protobuf number, as Go's `ConfChangeType(x)` conversion to int32.
+// The protobuf number.
 pub fn (t: ConfChangeType).number() i32 {
     match t {
         ConfChangeType.AddNode => return 0
@@ -278,15 +295,16 @@ pub fn (x: Entry).get_data() []u8 in x {
     return x.data
 }
 
-// `conf_state` is always set: upstream fills it in wherever it reads one
-// (EnsureSnapshotMetadata).
+// Where a snapshot stands in the log, and the configuration there.
 pub struct SnapshotMetadata implements std::Equality {
     pub conf_state: ConfState,
+    // The last index the snapshot covers.
     pub index: ?u64 = null,
+    // The term of the entry at `index`.
     pub term: ?u64 = null,
 }
 
-// Go's zero value, with an empty ConfState.
+// Every field null, an empty `conf_state`.
 pub fn SnapshotMetadata.new() SnapshotMetadata {
     return SnapshotMetadata{ conf_state: ConfState.new(), .. }
 }
@@ -299,14 +317,13 @@ pub fn (x: SnapshotMetadata).get_term() u64 {
     return x.term ?? 0
 }
 
-// `metadata` is always set: "Metadata in a snapshot is guaranteed to be
-// non-nil" (EnsureSnapshot).
+// The application's state up to `metadata.index`, replacing the log up to there.
 pub struct Snapshot implements std::Equality {
     pub data: ?List<u8> = null,
     pub metadata: SnapshotMetadata,
 }
 
-// Go's zero value, with empty metadata.
+// No data, metadata as `SnapshotMetadata.new()`.
 pub fn Snapshot.new() Snapshot {
     return Snapshot{ metadata: SnapshotMetadata.new(), .. }
 }
@@ -322,46 +339,35 @@ pub struct Message implements std::Equality {
     pub type: ?MessageType = null,
     pub to: ?u64 = null,
     pub from: ?u64 = null,
+    // The sender's term; 0 for a local message.
     pub term: ?u64 = null,
-    // logTerm is generally used for appending Raft logs to followers. For example,
-    // (type=MsgApp,index=100,logTerm=5) means the leader appends entries starting
-    // at index=101, and the term of the entry at index 100 is 5.
-    // (type=MsgAppResp,reject=true,index=100,logTerm=5) means follower rejects some
-    // entries from its leader as it already has an entry with term 5 at index 100.
-    // (type=MsgStorageAppendResp,index=100,logTerm=5) means the local node wrote
-    // entries up to index=100 in stable storage, and the term of the entry at index
-    // 100 was 5. This doesn't always mean that the corresponding MsgStorageAppend
-    // message was the one that carried these entries, just that those entries were
-    // stable at the time of processing the corresponding MsgStorageAppend.
+    // The term of the entry at `index`, or at `reject_hint` on a rejecting `MsgAppResp`.
     pub log_term: ?u64 = null,
     pub index: ?u64 = null,
     pub entries: List<Entry>,
     pub commit: ?u64 = null,
-    // (type=MsgStorageAppend,vote=5,term=10) means the local node is voting for
-    // peer 5 in term 10. For MsgStorageAppends, the term, vote, and commit fields
-    // will either all be set (to facilitate the construction of a HardState) if
-    // any of the fields have changed or will all be unset if none of the fields
-    // have changed.
+    // On `MsgStorageAppend`, the node voted for in `term`. There `term`, `vote` and
+    // `commit` are all set if the hard state changed, else all null.
     pub vote: ?u64 = null,
-    // snapshot is non-nil and non-empty for MsgSnap messages and nil for all other
-    // message types. However, peer nodes running older binary versions may send a
-    // non-nil, empty value for the snapshot field of non-MsgSnap messages. Code
-    // should be prepared to handle such messages.
+    // Set for `MsgSnap`, or for a `MsgStorageAppend` persisting one; an older peer may
+    // send an empty one with any type.
     pub snapshot: ?Snapshot = null,
     pub reject: ?bool = null,
+    // On a rejecting `MsgAppResp`, the follower's guess at the last index its log
+    // shares with the leader's; `log_term` is that entry's term.
     pub reject_hint: ?u64 = null,
     pub context: ?List<u8> = null,
-    // responses are populated by a raft node to instruct storage threads on how
-    // to respond and who to respond to when the work associated with a message
-    // is complete. Populated for MsgStorageAppend and MsgStorageApply messages.
+    // On `MsgStorageAppend` and `MsgStorageApply`, the messages to deliver once the
+    // storage thread has done the work.
     pub responses: List<Message>,
 }
 
-// Go's zero value, `Message{}`: every field unset.
+// Every field null or empty.
 pub fn Message.new() Message {
     return Message{ entries: List<Entry>.new(), responses: List<Message>.new(), .. }
 }
 
+// `type`, or `MsgHup` when null.
 pub fn (x: Message).get_type() MessageType {
     return x.type ?? MessageType.MsgHup
 }
@@ -409,8 +415,10 @@ pub fn (x: Message).get_context() []u8 in x {
     return x.context
 }
 
+// What a node must persist before it sends messages.
 pub struct HardState implements std::Equality {
     pub term: ?u64 = null,
+    // The node voted for in `term`; 0 for none.
     pub vote: ?u64 = null,
     pub commit: ?u64 = null,
 }
@@ -427,24 +435,21 @@ pub fn (x: HardState).get_commit() u64 {
     return x.commit ?? 0
 }
 
+// A configuration, joint when `voters_outgoing` isn't empty.
 pub struct ConfState implements std::Equality {
-    // The voters in the incoming config. (If the configuration is not joint,
-    // then the outgoing config is empty).
+    // The voters of the incoming config, the only one outside joint consensus.
     pub voters: List<u64>,
-    // The learners in the incoming config.
+    // The learners of the incoming config.
     pub learners: List<u64>,
-    // The voters in the outgoing config.
     pub voters_outgoing: List<u64>,
-    // The nodes that will become learners when the outgoing config is removed.
-    // These nodes are necessarily currently in nodes_joint (or they would have
-    // been added to the incoming config right away).
+    // Nodes that become learners when the outgoing config is left; until then
+    // voters in it.
     pub learners_next: List<u64>,
-    // If set, the config is joint and Raft will automatically transition into
-    // the final config (i.e. remove the outgoing config) when this is safe.
+    // True: the config is joint and Raft leaves it by itself once that is safe.
     pub auto_leave: ?bool = null,
 }
 
-// Go's zero value, `ConfState{}`: every field unset.
+// Every list empty, `auto_leave` null.
 pub fn ConfState.new() ConfState {
     return ConfState{
         voters: List<u64>.new(),
@@ -459,16 +464,16 @@ pub fn (x: ConfState).get_auto_leave() bool {
     return x.auto_leave ?? false
 }
 
+// A single membership change, the original format; see `ConfChangeV2`.
 pub struct ConfChange implements std::Equality {
     pub type: ?ConfChangeType = null,
     pub node_id: ?u64 = null,
     pub context: ?List<u8> = null,
-    // NB: this is used only by etcd to thread through a unique identifier.
-    // Ideally it should really use the Context instead. No counterpart to
-    // this field exists in ConfChangeV2.
+    // An identifier only etcd uses (`context` would serve); `ConfChangeV2` has none.
     pub id: ?u64 = null,
 }
 
+// `type`, or `AddNode` when null.
 pub fn (x: ConfChange).get_type() ConfChangeType {
     return x.type ?? ConfChangeType.AddNode
 }
@@ -488,13 +493,13 @@ pub fn (x: ConfChange).get_id() u64 {
     return x.id ?? 0
 }
 
-// ConfChangeSingle is an individual configuration change operation. Multiple
-// such operations can be carried out atomically via a ConfChangeV2.
+// One change of a `ConfChangeV2`.
 pub struct ConfChangeSingle implements std::Equality {
     pub type: ?ConfChangeType = null,
     pub node_id: ?u64 = null,
 }
 
+// `type`, or `AddNode` when null.
 pub fn (x: ConfChangeSingle).get_type() ConfChangeType {
     return x.type ?? ConfChangeType.AddNode
 }
@@ -503,49 +508,22 @@ pub fn (x: ConfChangeSingle).get_node_id() u64 {
     return x.node_id ?? 0
 }
 
-// ConfChangeV2 messages initiate configuration changes. They support both the
-// simple "one at a time" membership change protocol and full Joint Consensus
-// allowing for arbitrary changes in membership.
-//
-// The supplied context is treated as an opaque payload and can be used to
-// attach an action on the state machine to the application of the config change
-// proposal. Note that contrary to Joint Consensus as outlined in the Raft
-// paper[1], configuration changes become active when they are *applied* to the
-// state machine (not when they are appended to the log).
-//
-// The simple protocol can be used whenever only a single change is made.
-//
-// Non-simple changes require the use of Joint Consensus, for which two
-// configuration changes are run. The first configuration change specifies the
-// desired changes and transitions the Raft group into the joint configuration,
-// in which quorum requires a majority of both the pre-changes and post-changes
-// configuration. Joint Consensus avoids entering fragile intermediate
-// configurations that could compromise survivability. For example, without the
-// use of Joint Consensus and running across three availability zones with a
-// replication factor of three, it is not possible to replace a voter without
-// entering an intermediate configuration that does not survive the outage of
-// one availability zone.
-//
-// The provided ConfChangeTransition specifies how (and whether) Joint Consensus
-// is used, and assigns the task of leaving the joint configuration either to
-// Raft or the application. Leaving the joint configuration is accomplished by
-// proposing a ConfChangeV2 with only and optionally the Context field
-// populated.
-//
-// For details on Raft membership changes, see:
-//
-// [1]: https://github.com/ongardie/dissertation/blob/master/online-trim.pdf
+// Membership `changes` made at once. One change with `Auto` uses the simple protocol;
+// no changes with `Auto`, whatever the `context`, leaves joint consensus; anything
+// else enters it. A change takes effect when applied, not when appended.
 pub struct ConfChangeV2 implements std::Equality {
     pub transition: ?ConfChangeTransition = null,
     pub changes: List<ConfChangeSingle>,
+    // Opaque to Raft: what the application does when it applies the change.
     pub context: ?List<u8> = null,
 }
 
-// Go's zero value, `ConfChangeV2{}`: every field unset.
+// Every field null or empty: the change leaving a joint configuration.
 pub fn ConfChangeV2.new() ConfChangeV2 {
     return ConfChangeV2{ changes: List<ConfChangeSingle>.new(), .. }
 }
 
+// `transition`, or `Auto` when null.
 pub fn (x: ConfChangeV2).get_transition() ConfChangeTransition {
     return x.transition ?? ConfChangeTransition.Auto
 }

@@ -14,14 +14,14 @@
 //
 // Ported to Kova from etcd-io/raft quorum/quorum.go; modified.
 //
-// Package quorum computes commit indexes and vote outcomes for majority and joint
-// (two-majority) configurations.
+// Commit indexes and vote outcomes of majority and joint (two-majority)
+// configurations.
 import std
 
-// Index is a Raft log position.
+// A Raft log position.
 pub type Index = u64
 
-// Go's Index.String: the maximum, which an empty majority commits, prints as ∞.
+// `i` in decimal, or `∞` for `u64.MAX`, the index an empty majority commits.
 pub fn index_string(i: Index) String {
     if i == u64.MAX {
         return "∞"
@@ -29,8 +29,7 @@ pub fn index_string(i: Index) String {
     return "${i}"
 }
 
-// AckedIndexer allows looking up a commit index for a given ID of a voter
-// from a corresponding MajorityConfig.
+// The index each voter has acked, as `committed_index` and `describe` read it.
 pub interface AckedIndexer {
     // The voter's acked index, or null when none is known.
     fn (l: Self).acked_index(voter_id: u64) ?Index
@@ -44,13 +43,9 @@ fn (m: MapAckIndexer).acked_index(id: u64) ?Index {
     return m.m.get(id)
 }
 
-// VoteResult indicates the outcome of a vote.
 pub enum VoteResult implements std::Equality, std::Format {
-    // Pending indicates that the decision of the vote depends on future
-    // votes, i.e. neither "yes" or "no" has reached quorum yet.
+    // The missing votes can still make it won or lost.
     Pending,
-    // Lost indicates that the quorum has voted "no".
     Lost,
-    // Won indicates that the quorum has voted "yes".
     Won,
 }

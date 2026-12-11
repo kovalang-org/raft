@@ -16,11 +16,11 @@
 
 import std
 
-// JointConfig is a configuration of two groups of (possibly overlapping)
-// majority configurations. Decisions require the support of both majorities.
-// Go's `[2]MajorityConfig`: `incoming` is `[0]`, `outgoing` is `[1]`.
+// Two majority configurations, possibly overlapping; a decision needs both.
 pub struct JointConfig implements std::Equality, std::Format {
+    // The configuration being entered, the only one outside joint consensus.
     pub incoming: MajorityConfig,
+    // The configuration being left; empty outside joint consensus.
     pub outgoing: MajorityConfig,
 }
 
@@ -28,6 +28,7 @@ pub fn JointConfig.new() JointConfig {
     return JointConfig{ incoming: MajorityConfig.new(), outgoing: MajorityConfig.new() }
 }
 
+// `incoming`, then `&&` and `outgoing` unless it is empty: `(1 2)&&(1 3)`.
 pub fn (c: JointConfig).format(out: mut String) {
     c.incoming.format(mut out)
     if c.outgoing.ids.len() > 0 {
@@ -36,8 +37,7 @@ pub fn (c: JointConfig).format(out: mut String) {
     }
 }
 
-// IDs returns a newly initialized set representing the set of voters present
-// in the joint configuration.
+// The voters of both halves.
 pub fn (c: JointConfig).ids() Set<u64> {
     var m = Set<u64>.new()
     for id in c.incoming.ids.items() {
@@ -49,15 +49,12 @@ pub fn (c: JointConfig).ids() Set<u64> {
     return m
 }
 
-// Describe returns a (multi-line) representation of the commit indexes for the
-// given lookuper.
+// `MajorityConfig.describe` over the voters of both halves.
 pub fn (c: JointConfig).describe(l: AckedIndexer) String {
     return MajorityConfig{ ids: c.ids() }.describe(l)
 }
 
-// CommittedIndex returns the largest committed index for the given joint
-// quorum. An index is jointly committed if it is committed in both constituent
-// majorities.
+// The largest index committed in both halves.
 pub fn (c: JointConfig).committed_index(l: AckedIndexer) Index {
     let idx0: Index = c.incoming.committed_index(l)
     let idx1: Index = c.outgoing.committed_index(l)
@@ -67,21 +64,17 @@ pub fn (c: JointConfig).committed_index(l: AckedIndexer) Index {
     return idx1
 }
 
-// VoteResult takes a mapping of voters to yes/no (true/false) votes and returns
-// a result indicating whether the vote is pending, lost, or won. A joint quorum
-// requires both majority quorums to vote in favor.
+// Won if both halves won, lost if either lost, else pending; `votes` as in
+// `MajorityConfig.vote_result`.
 pub fn (c: JointConfig).vote_result(votes: Map<u64, bool>) VoteResult {
     let r1: VoteResult = c.incoming.vote_result(votes)
     let r2: VoteResult = c.outgoing.vote_result(votes)
 
     if r1 == r2 {
-        // If they agree, return the agreed state.
         return r1
     }
     if r1 == VoteResult.Lost || r2 == VoteResult.Lost {
-        // If either config has lost, loss is the only possible outcome.
         return VoteResult.Lost
     }
-    // One side won, the other one is pending, so the whole outcome is.
     return VoteResult.Pending
 }

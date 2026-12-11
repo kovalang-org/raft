@@ -21,8 +21,6 @@ struct LeaveJointCase {
 }
 
 test "TestLeaveJoint" {
-    // Verify that ConfChangeV2 has exactly the expected fields: the literals
-    // below give every field without `..`, so a new field fails to compile.
     let tests: [8]LeaveJointCase = [
         LeaveJointCase{
             name: "empty conf change (all zero values)",

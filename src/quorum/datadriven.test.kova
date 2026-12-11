@@ -18,20 +18,6 @@ import raft::datadriven
 import std
 import std::testing
 
-// TestDataDriven parses and executes the test cases in ./testdata/*. An entry
-// in such a file specifies the command, which is either of "committed" to check
-// CommittedIndex or "vote" to verify a VoteResult. The underlying configuration
-// and inputs are specified via the arguments 'cfg' and 'cfgj' (for the majority
-// config and, optionally, majority config joint to the first one) and 'idx'
-// (for CommittedIndex) and 'votes' (for VoteResult).
-//
-// Internally, the harness runs some additional checks on each test case for
-// which it is known that the result shouldn't change. For example,
-// interchanging the majority configurations of a joint quorum must not
-// influence the result; if it does, this is noted in the test's output.
-//
-// Go's one test walking testdata/ is one test per file here, named as Go's subtests.
-
 const TESTDATA_FILES: [4]String = [
     "joint_commit.txt",
     "joint_vote.txt",
@@ -67,29 +53,12 @@ fn run_file(name: String, io: std::Io) !std::IoError {
 struct QuorumHandler implements datadriven::Handler {}
 
 fn (_: mut QuorumHandler)->handle(d: datadriven::TestData) String {
-    // Two majority configs. The first one is always used (though it may
-    // be empty) and the second one is used iff joint is true.
     var joint = false
     var ids = List<u64>.new()
     var idsj = List<u64>.new()
-    // The committed indexes for the nodes in the config in the order in
-    // which they appear in (ids,idsj), without repetition. An underscore
-    // denotes an omission (i.e. no information for this voter); this is
-    // different from 0. For example,
-    //
-    // cfg=(1,2) cfgj=(2,3,4) idxs=(_,5,_,7) initializes the idx for voter 2
-    // to 5 and that for voter 4 to 7 (and no others).
-    //
-    // cfgj=zero is specified to instruct the test harness to treat cfgj
-    // as zero instead of not specified (i.e. it will trigger a joint
-    // quorum test instead of a majority quorum test for cfg only).
     var idxs = List<Index>.new()
-    // Votes. These are initialized similar to idxs except the only values
-    // used are 1 (voted against) and 2 (voted for). This looks awkward,
-    // but is convenient because it allows sharing code between the two.
     var votes = List<Index>.new()
 
-    // Parse the args.
     for arg in d.cmd_args {
         for i in 0..<arg.vals.len() {
             match arg.key {
@@ -106,13 +75,10 @@ fn (_: mut QuorumHandler)->handle(d: datadriven::TestData) String {
                 }
                 "idx" => {
                     let n: u64
-                    // Register placeholders as zeroes.
                     if arg.vals[i] == "_" {
                         n = 0
                     } else {
                         n = arg.scan_u64(i)
-                        // This is a restriction caused by the above
-                        // special-casing for _.
                         if n == 0 {
                             panic("${d.pos}: cannot use 0 as idx")
                         }
@@ -133,7 +99,6 @@ fn (_: mut QuorumHandler)->handle(d: datadriven::TestData) String {
         }
     }
 
-    // Build the two majority configs.
     let c: MajorityConfig = MajorityConfig.from(ids)
     let cj: MajorityConfig = MajorityConfig.from(idsj)
 
@@ -151,24 +116,18 @@ fn (_: mut QuorumHandler)->handle(d: datadriven::TestData) String {
         "committed" => {
             let l: MapAckIndexer = make_lookuper(idxs, ids, idsj)
 
-            // Branch based on whether this is a majority or joint quorum
-            // test case.
             if !joint {
                 let idx: Index = c.committed_index(l)
                 buf->append(c.describe(l))
-                // These alternative computations should return the same
-                // result. If not, print to the output.
                 let a_idx: Index = c.alternative_majority_committed_index(l)
                 if a_idx != idx {
                     buf->append("${index_string(a_idx)} <-- via alternative computation\n")
                 }
-                // Joining a majority with the empty majority should give same result.
                 let zero_joint = JointConfig{ incoming: c.clone(), outgoing: MajorityConfig.new() }
                 let z_idx: Index = zero_joint.committed_index(l)
                 if z_idx != idx {
                     buf->append("${index_string(z_idx)} <-- via zero-joint quorum\n")
                 }
-                // Joining a majority with itself should give same result.
                 let self_joint = JointConfig{ incoming: c.clone(), outgoing: c.clone() }
                 let s_idx: Index = self_joint.committed_index(l)
                 if s_idx != idx {
@@ -177,9 +136,6 @@ fn (_: mut QuorumHandler)->handle(d: datadriven::TestData) String {
                 for id in c.ids.items() {
                     let iidx: Index = l.acked_index(id) ?? 0
                     if idx > iidx && iidx > 0 {
-                        // If the committed index was definitely above the currently
-                        // inspected idx, the result shouldn't change if we lower it
-                        // further.
                         let lo: MapAckIndexer = c.overlay(l, id, iidx - 1)
                         let lo_idx: Index = c.committed_index(lo)
                         if lo_idx != idx {
@@ -197,7 +153,6 @@ fn (_: mut QuorumHandler)->handle(d: datadriven::TestData) String {
                 let cc = JointConfig{ incoming: c.clone(), outgoing: cj.clone() }
                 buf->append(cc.describe(l))
                 let idx: Index = cc.committed_index(l)
-                // Interchanging the majorities shouldn't make a difference. If it does, print.
                 let swapped = JointConfig{ incoming: cj.clone(), outgoing: c.clone() }
                 let a_idx: Index = swapped.committed_index(l)
                 if a_idx != idx {
@@ -210,21 +165,17 @@ fn (_: mut QuorumHandler)->handle(d: datadriven::TestData) String {
             let ll: MapAckIndexer = make_lookuper(votes, ids, idsj)
             var l = Map<u64, bool>.new()
             for e in ll.m.entries() {
-                // NB: 1 == false, 2 == true
                 l->put(e.key, e.value != 1)
             }
 
             if !joint {
-                // Test a majority quorum.
                 let r: VoteResult = c.vote_result(l)
                 buf->append("${r}\n")
             } else {
-                // Run a joint quorum test case.
                 let r: VoteResult = JointConfig{
                     incoming: c.clone(),
                     outgoing: cj.clone(),
                 }.vote_result(l)
-                // Interchanging the majorities shouldn't make a difference. If it does, print.
                 let ar: VoteResult = JointConfig{
                     incoming: cj.clone(),
                     outgoing: c.clone(),
@@ -240,8 +191,6 @@ fn (_: mut QuorumHandler)->handle(d: datadriven::TestData) String {
     return buf
 }
 
-// Go's `error: mismatched input (explicit or _) for voters %v: %v` with a
-// `map[uint64]struct{}` and an `[]Index`.
 fn mismatched_input(voters: Set<u64>, input: []Index) String {
     var ids: List<u64> = voters.clone().into_list()
     ids->sort()
@@ -263,11 +212,8 @@ fn mismatched_input(voters: Set<u64>, input: []Index) String {
     return out
 }
 
-// Returns an AckedIndexer which has the specified indexes mapped to the
-// right IDs.
 fn make_lookuper(idxs: []Index, ids: []u64, idsj: []u64) MapAckIndexer {
     var l = Map<u64, Index>.new()
-    // next to consume from idxs
     var p: usize = 0
     var all: List<u64> = ids.clone()
     all->append(idsj)
@@ -276,20 +222,11 @@ fn make_lookuper(idxs: []Index, ids: []u64, idsj: []u64) MapAckIndexer {
             continue
         }
         if p < idxs.len() {
-            // NB: this creates zero entries for placeholders that we remove later.
-            // The upshot of doing it that way is to avoid having to specify place-
-            // holders multiple times when omitting voters present in both halves of
-            // a joint config.
             l->put(id, idxs[p])
             p += 1
         }
     }
 
-    // Zero entries are created by _ placeholders; we don't want
-    // them in the lookuper because "no entry" is different from
-    // "zero entry". Note that we prevent tests from specifying
-    // zero commit indexes, so that there's no confusion between
-    // the two concepts.
     l->keep_where(fn(e: std::MapEntry<u64, Index>) bool {
         return e.value != 0
     })

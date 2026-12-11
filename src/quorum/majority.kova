@@ -16,7 +16,7 @@
 
 import std
 
-// MajorityConfig is a set of IDs that uses majority quorums to make decisions.
+// A set of voters deciding by majority.
 pub struct MajorityConfig implements std::Equality, std::Format {
     pub ids: Set<u64>,
 }
@@ -44,22 +44,16 @@ pub fn (c: MajorityConfig).format(out: mut String) {
 struct Tup {
     id: u64,
     idx: Index,
-    // idx found?
     ok: bool,
-    // length of bar displayed for this tup
     bar: usize,
 }
 
-// Describe returns a (multi-line) representation of the commit indexes for the
-// given lookuper.
+// A table of the voters' acked indexes, one line per voter in ID order, with a
+// bar ranking each index; `?` for a voter with none.
 pub fn (c: MajorityConfig).describe(l: AckedIndexer) String {
     if c.ids.len() == 0 {
         return "<empty majority quorum>"
     }
-
-    // Below, populate .bar so that the i-th largest commit index has bar i (we
-    // plot this as sort of a progress bar). The actual code is a bit more
-    // complicated and also makes sure that equal index => equal bar.
 
     let n: usize = c.ids.len()
     var info = List<Tup>.new()
@@ -68,7 +62,6 @@ pub fn (c: MajorityConfig).describe(l: AckedIndexer) String {
         info->push(Tup{ id: id, idx: idx ?? 0, ok: idx != null, bar: 0 })
     }
 
-    // Sort by index
     info->sort_by(fn(a: Tup, b: Tup) bool {
         if a.idx != b.idx {
             return a.idx < b.idx
@@ -76,7 +69,6 @@ pub fn (c: MajorityConfig).describe(l: AckedIndexer) String {
         return a.id < b.id
     })
 
-    // Populate .bar.
     for i in 1..<info.len() {
         if info[i - 1].idx < info[i].idx {
             info[i].bar = i
@@ -85,12 +77,10 @@ pub fn (c: MajorityConfig).describe(l: AckedIndexer) String {
         }
     }
 
-    // Sort by ID.
     info->sort_by(fn(a: Tup, b: Tup) bool {
         return a.id < b.id
     })
 
-    // Print.
     var buf = "${" ".repeat(n)}    idx\n"
     for t in info {
         if !t.ok {
@@ -103,7 +93,7 @@ pub fn (c: MajorityConfig).describe(l: AckedIndexer) String {
     return buf
 }
 
-// Slice returns the MajorityConfig as a sorted slice.
+// The IDs, sorted.
 pub fn (c: MajorityConfig).slice() List<u64> {
     var sl = List<u64>.new()
     for id in c.ids.items() {
@@ -113,26 +103,17 @@ pub fn (c: MajorityConfig).slice() List<u64> {
     return sl
 }
 
-// Up to this many voters, CommittedIndex sorts on the stack.
 const STACK_VOTERS: usize = 7
 
-// CommittedIndex computes the committed index from those supplied via the
-// provided AckedIndexer (for the active config).
+// The largest index a majority has acked; a voter with no acked index counts as
+// 0. `u64.MAX` for no voters, so that an empty half doesn't hold a joint
+// configuration back.
 pub fn (c: MajorityConfig).committed_index(l: AckedIndexer) Index {
     let n: usize = c.ids.len()
     if n == 0 {
-        // This plays well with joint quorums which, when one half is the zero
-        // MajorityConfig, should behave like the other half.
         return u64.MAX
     }
 
-    // Use an on-stack array to collect the committed indexes when n <= 7
-    // (otherwise we alloc). The alternative is to stash a slice on
-    // MajorityConfig, but this impairs usability (as is, MajorityConfig is just
-    // a set, and that's nice). The assumption is that running with a
-    // replication factor of >7 is rare, and in cases in which it happens
-    // performance is a lesser concern (additionally the performance
-    // implications of an allocation here are far from drastic).
     if n <= STACK_VOTERS {
         var stk: [STACK_VOTERS]u64 = [STACK_VOTERS]u64.filled(0)
         return c.committed_index_in(l, mut stk[..<n])
@@ -143,10 +124,6 @@ pub fn (c: MajorityConfig).committed_index(l: AckedIndexer) Index {
 
 fn (c: MajorityConfig).committed_index_in(l: AckedIndexer, srt: mut []u64) Index {
     let n: usize = srt.len()
-    // Fill the slice with the indexes observed. Any unused slots will be
-    // left as zero; these correspond to voters that may report in, but
-    // haven't yet. We fill from the right (since the zeroes will end up on
-    // the left after sorting below anyway).
     var i: usize = n
     for id in c.ids.items() {
         let idx: ?Index = l.acked_index(id)
@@ -157,26 +134,18 @@ fn (c: MajorityConfig).committed_index_in(l: AckedIndexer, srt: mut []u64) Index
     }
     srt->sort()
 
-    // The smallest index into the array for which the value is acked by a
-    // quorum. In other words, from the end of the slice, move n/2+1 to the
-    // left (accounting for zero-indexing).
     let pos: usize = n - (n / 2 + 1)
     return srt[pos]
 }
 
-// VoteResult takes a mapping of voters to yes/no (true/false) votes and returns
-// a result indicating whether the vote is pending (i.e. neither a quorum of
-// yes/no has been reached), won (a quorum of yes has been reached), or lost (a
-// quorum of no has been reached).
+// The outcome of `votes`, each voter's vote (true: yes); a voter missing from it
+// hasn't voted yet. Won for no voters, so that an empty half doesn't hold a joint
+// configuration back.
 pub fn (c: MajorityConfig).vote_result(votes: Map<u64, bool>) VoteResult {
     if c.ids.len() == 0 {
-        // By convention, the elections on an empty config win. This comes in
-        // handy with joint quorums because it'll make a half-populated joint
-        // quorum behave like a majority quorum.
         return VoteResult.Won
     }
 
-    // vote counts for yes.
     var voted_cnt: usize = 0
     var missing: usize = 0
     for id in c.ids.items() {

@@ -52,6 +52,7 @@ raftpb:
 - `ConfChangeI` (an interface upstream keeps in locals and fields) → `enum ConfChangeI { V1{ cc }, V2{ cc } }`; `AsV2()` → `as_v2()` (a copy), `AsV1() (*ConfChange, bool)` → `as_v1() ?ConfChange`; `ConfChange.as_v2()` as upstream; `ConfChangeV2`'s identity `AsV2`, `AsV1` → none.
 - `EnterJoint() (autoLeave, ok bool)` → `enter_joint() ?bool` (null: no joint consensus); its panic on an unknown transition, and `ConfChangesToString`'s `unknown` for an unknown type → none (closed enums).
 - `ConfChangesFromString`'s `error` → `ConfChangesError`, formatting as Go's text.
+- `strconv.ParseUint(num)` → `u64.parse(num)` and a check for a leading `-`: `u64.parse` takes `-0`, which Go refuses.
 - `Equivalent(cs2) error` → `equivalent(cs2) !NotEquivalent`; its message shows Kova's literal form where Go's `%+#v`; its nil-input error → none (no nil).
 - `EnsureX(x *T) *T` (fills nil fields in place) → `ensure_x(own ?T) T`: `EnsureSnapshot(nil)` → `ensure_snapshot(null)`.
 - An enum's protobuf number, `int32(t)` / `EntryType(n)` → `t.number() i32` / `EntryType.from_number(n) ?EntryType` (null: a number raft.proto doesn't name); a Kova enum doesn't convert to a number.
@@ -61,7 +62,7 @@ raftpb:
 - `proto.Unmarshal(data, cc) error` → `ConfChange.unmarshal(data) ConfChange!UnmarshalError`; its variants `Truncated`, `VarintOverflow`, `BadTag` all format as Go's one text.
 - Unknown fields, kept by Go's `Unmarshal` for `Marshal` to write back → skipped: raft decodes only conf changes it encoded.
 - An enum number raft.proto doesn't name, stored by Go (protobuf-go treats proto2 enums as open) → the field left as it was, protobuf's closed-enum rule: a Kova enum can't hold the number.
-- Unknown groups, skipped by Go recursively up to 10000 levels (deeper: an error) → skipped with a list of open groups, no depth limit.
+- Unknown groups, skipped by Go recursively up to 10000 levels (deeper: an error) → skipped with a list of open groups, no depth limit; field numbers inside one run to 2^31-1, as Go's `protowire.ConsumeTag`, past the 2^29-1 of a message's own fields.
 - `MarshalConfChange(c) (EntryType, []byte, error)` → `marshal_conf_change(c: ?ConfChangeI) Entry`, only `type` and `data` set, the entry every caller builds from the pair; no error, as `marshal()`.
 - `TestLeaveJoint`'s reflection on `ConfChangeV2`'s field count → its literals give every field, so a new field fails to compile.
 
@@ -203,11 +204,11 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 
 | Package | Go | Kova | Go tests | Kova tests |
 |---|---:|---:|---:|---:|
-| quorum | 274 | 270 | 404 | 424 |
-| raftpb | 1352 | 1006 | 151 | 516 |
+| quorum | 274 | 228 | 404 | 350 |
+| raftpb | 1352 | 942 | 151 | 463 |
 | tracker | 664 | 444 | 396 | 427 |
 | confchange | 502 | 387 | 342 | 291 |
 | raft | 4161 | 3432 | 8420 | 8554 |
 | rafttest | 1304 | 1070 | 0 | 124 |
-| total | 8257 | 6609 | 9713 | 10336 |
+| total | 8257 | 6503 | 9713 | 10209 |
 | datadriven (cockroachdb/datadriven, not upstream) | – | 588 | – | 147 |

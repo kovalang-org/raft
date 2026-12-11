@@ -1,2 +1,4 @@
-// Package raftpb holds the messages and state Raft persists and exchanges (upstream's
-// raft.proto), and helpers over conf changes and conf states.
+// The messages and state Raft exchanges and persists, as raft.proto defines them, their
+// protobuf encoding where Raft needs it, and helpers over conf changes and conf states.
+// An optional field is `?T`, null when unset; set to its zero value it still counts in
+// the encoded size. `get_x()` reads field `x`, its zero value when null.

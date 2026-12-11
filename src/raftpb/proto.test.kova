@@ -1,8 +1,3 @@
-// Encoded sizes and bytes checked against the protobuf wire format: a tag byte is
-// `field_number << 3 | wire_type` (0 varint, 2 length-delimited); a varint holds 7 bits
-// per byte, low group first, the high bit set on every byte but the last. Field
-// numbers are raft.proto's.
-
 import std::testing
 
 fn bytes_of(n: usize) List<u8> {
@@ -18,29 +13,23 @@ struct SizeCase {
 test "entry sizes" {
     let cases: [_]SizeCase = [
         SizeCase{ name: "empty", e: Entry{ .. }, size: 0 },
-        // Type = 1: 08 00, even when it is the default.
         SizeCase{ name: "type normal", e: Entry{ type: EntryType.Normal, .. }, size: 2 },
         SizeCase{ name: "type v2", e: Entry{ type: EntryType.ConfChangeV2, .. }, size: 2 },
-        // Term = 2: 10 00.
         SizeCase{ name: "term 0", e: Entry{ term: 0, .. }, size: 2 },
         SizeCase{ name: "term 127", e: Entry{ term: 127, .. }, size: 2 },
-        // 128: 80 01.
         SizeCase{ name: "term 128", e: Entry{ term: 128, .. }, size: 3 },
         SizeCase{ name: "term 2^14-1", e: Entry{ term: 16383, .. }, size: 3 },
         SizeCase{ name: "term 2^14", e: Entry{ term: 16384, .. }, size: 4 },
         SizeCase{ name: "term 2^63-1", e: Entry{ term: 0x7fffffffffffffff, .. }, size: 10 },
         SizeCase{ name: "term 2^63", e: Entry{ term: 0x8000000000000000, .. }, size: 11 },
         SizeCase{ name: "term max", e: Entry{ term: u64.MAX, .. }, size: 11 },
-        // Index = 3: 18 …
         SizeCase{ name: "index 1", e: Entry{ index: 1, .. }, size: 2 },
         SizeCase{ name: "index 2^21", e: Entry{ index: 2097152, .. }, size: 5 },
-        // Data = 4: 22 <len> <bytes>; empty but set is 22 00.
         SizeCase{ name: "data empty", e: Entry{ data: List<u8>.new(), .. }, size: 2 },
         SizeCase{ name: "data 3", e: Entry{ data: List<u8>.from("foo"), .. }, size: 5 },
         SizeCase{ name: "data 127", e: Entry{ data: bytes_of(127), .. }, size: 129 },
         SizeCase{ name: "data 128", e: Entry{ data: bytes_of(128), .. }, size: 131 },
         SizeCase{ name: "data 16384", e: Entry{ data: bytes_of(16384), .. }, size: 16388 },
-        // 08 01 10 01 18 01 22 03 66 6f 6f
         SizeCase{
             name: "all fields",
             e: Entry{ term: 1, index: 1, type: EntryType.ConfChange, data: List<u8>.from("foo") },
@@ -55,7 +44,6 @@ test "entry sizes" {
 }
 
 test "enum numbers" {
-    // raft.proto numbers each enum from 0 in declaration order.
     for n in 0..<24 {
         let t: ?MessageType = MessageType.from_number(i32(n))
         if t == null {
@@ -125,14 +113,11 @@ fn v2_error(data: []u8) UnmarshalError {
 }
 
 test "conf change marshal" {
-    // Field numbers: id 1, type 2, node_id 3, context 4; written in that order.
     testing::expect_eq(ConfChange{ .. }.marshal(), bytes([]))
     let add = ConfChange{ type: ConfChangeType.AddNode, node_id: 1, .. }
     testing::expect_eq(add.marshal(), bytes([0x10, 0x00, 0x18, 0x01]))
-    // As bootstrap writes one, with a peer's context.
     let boot = ConfChange{ type: ConfChangeType.AddNode, node_id: 2, context: bytes("ctx"), .. }
     testing::expect_eq(boot.marshal(), bytes([0x10, 0x00, 0x18, 0x02, 0x22, 0x03, 'c', 't', 'x']))
-    // 300 = 0xac 0x02; u64.MAX takes ten bytes; empty but set context is 22 00.
     let all = ConfChange{
         type: ConfChangeType.RemoveNode,
         node_id: u64.MAX,
@@ -168,7 +153,6 @@ test "conf change marshal" {
 }
 
 test "conf change single marshal" {
-    // Field numbers: type 1, node_id 2.
     testing::expect_eq(ConfChangeSingle{ .. }.marshal(), bytes([]))
     let s = ConfChangeSingle{ type: ConfChangeType.AddLearnerNode, node_id: 3 }
     testing::expect_eq(s.marshal(), bytes([0x08, 0x03, 0x10, 0x03]))
@@ -181,8 +165,6 @@ test "conf change single marshal" {
 }
 
 test "conf change v2 marshal" {
-    // Field numbers: transition 1, changes 2 (each a length-delimited
-    // ConfChangeSingle), context 3.
     testing::expect_eq(ConfChangeV2.new().marshal(), bytes([]))
     let joint = ConfChangeV2{
         transition: ConfChangeTransition.JointExplicit,
@@ -214,7 +196,6 @@ test "conf change v2 marshal" {
             'x',
         ]),
     )
-    // An empty change is an empty length-delimited field; an Auto transition set is 08 00.
     let empty_change = ConfChangeV2{
         transition: ConfChangeTransition.Auto,
         changes: List<ConfChangeSingle>.from([ConfChangeSingle{ .. }]),
@@ -224,7 +205,6 @@ test "conf change v2 marshal" {
     for cc in [ConfChangeV2.new(), joint, empty_change] {
         testing::expect_eq(must_v2(cc.marshal()), cc)
     }
-    // A V1 change as V2, as applied: the context carries over.
     let v1 = ConfChange{ type: ConfChangeType.UpdateNode, node_id: 7, context: bytes("c"), id: 9 }
     testing::expect_eq(
         v1.as_v2().marshal(),
@@ -234,29 +214,22 @@ test "conf change v2 marshal" {
 
 test "unmarshal empty data" {
     testing::expect_eq(must_cc([]), ConfChange{ .. })
-    // Leaving a joint configuration proposes an entry without data.
     let v2: ConfChangeV2 = must_v2([])
     testing::expect_eq(v2, ConfChangeV2.new())
     testing::expect(v2.leave_joint())
 }
 
 test "unmarshal field rules" {
-    // Any field order.
     testing::expect_eq(
         must_cc([0x18, 0x05, 0x10, 0x01]),
         ConfChange{ type: ConfChangeType.RemoveNode, node_id: 5, .. },
     )
-    // A repeated scalar keeps its last value.
     testing::expect_eq(must_cc([0x18, 0x01, 0x18, 0x02]), ConfChange{ node_id: 2, .. })
-    // A varint padded with a zero group.
     testing::expect_eq(must_cc([0x18, 0x81, 0x00]), ConfChange{ node_id: 1, .. })
-    // Ten bytes, the last holding bit 63 only.
     testing::expect_eq(
         must_cc([0x18, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]),
         ConfChange{ node_id: u64.MAX, .. },
     )
-    // Unknown fields of every wire type: 5 varint, 6 fixed64, 7 fixed32, 8 bytes,
-    // 9 a group holding a varint.
     let unknown: [_]u8 = [
         0x28,
         0x07,
@@ -286,39 +259,29 @@ test "unmarshal field rules" {
         0x03,
     ]
     testing::expect_eq(must_cc(unknown), ConfChange{ node_id: 3, .. })
-    // Inside a group, field numbers run to 2^31-1 (Go's protowire.ConsumeTag),
-    // past the 2^29-1 of a message's own fields: tags 2^32 and 2^34-8.
     testing::expect_eq(must_cc([0x0b, 0x80, 0x80, 0x80, 0x80, 0x10, 0x00, 0x0c]), ConfChange{ .. })
     testing::expect_eq(must_cc([0x0b, 0xf8, 0xff, 0xff, 0xff, 0x3f, 0x00, 0x0c]), ConfChange{ .. })
-    // A known field with another wire type is skipped: node_id as bytes.
     testing::expect_eq(must_cc([0x1a, 0x01, 0x05]), ConfChange{ .. })
-    // An enum number raft.proto doesn't name leaves the field as it was (Go
-    // stores the number).
     testing::expect_eq(must_cc([0x10, 0x09]), ConfChange{ .. })
     testing::expect_eq(
         must_cc([0x10, 0x01, 0x10, 0x09]),
         ConfChange{ type: ConfChangeType.RemoveNode, .. },
     )
     testing::expect_eq(must_v2([0x08, 0x03]), ConfChangeV2.new())
-    // An enum varint keeps its low 32 bits, as Go's int32 conversion: 2^32+1 is 1.
     testing::expect_eq(
         must_cc([0x10, 0x81, 0x80, 0x80, 0x80, 0x10]),
         ConfChange{ type: ConfChangeType.RemoveNode, .. },
     )
-    // Empty bytes are set, not absent.
     testing::expect_eq(must_cc([0x22, 0x00]), ConfChange{ context: List<u8>.new(), .. })
 }
 
 test "unmarshal errors" {
-    // Truncated: a tag alone, a varint's continuation, a length past the end,
-    // a fixed64 short of bytes, a group never closed.
     testing::expect_eq(cc_error([0x18]), UnmarshalError.Truncated)
     testing::expect_eq(cc_error([0x18, 0x80]), UnmarshalError.Truncated)
     testing::expect_eq(cc_error([0x80]), UnmarshalError.Truncated)
     testing::expect_eq(cc_error([0x22, 0x05, 'a']), UnmarshalError.Truncated)
     testing::expect_eq(cc_error([0x31, 0x00, 0x00]), UnmarshalError.Truncated)
     testing::expect_eq(cc_error([0x0b]), UnmarshalError.Truncated)
-    // A tenth varint byte above 1.
     testing::expect_eq(
         cc_error([0x18, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02]),
         UnmarshalError.VarintOverflow,
@@ -327,23 +290,18 @@ test "unmarshal errors" {
         cc_error([0x18, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00]),
         UnmarshalError.VarintOverflow,
     )
-    // Field number 0; past 2^29-1 (tag 2^32); wire types 6 and 7; an end
-    // group outside a group; a group closed by another number.
     testing::expect_eq(cc_error([0x00, 0x00]), UnmarshalError.BadTag)
     testing::expect_eq(cc_error([0x80, 0x80, 0x80, 0x80, 0x10, 0x00]), UnmarshalError.BadTag)
     testing::expect_eq(cc_error([0x0e]), UnmarshalError.BadTag)
     testing::expect_eq(cc_error([0x0f]), UnmarshalError.BadTag)
     testing::expect_eq(cc_error([0x0c]), UnmarshalError.BadTag)
     testing::expect_eq(cc_error([0x0b, 0x14]), UnmarshalError.BadTag)
-    // Field number 2^31 inside a group (tag 2^34).
     testing::expect_eq(
         cc_error([0x0b, 0x80, 0x80, 0x80, 0x80, 0x40, 0x00, 0x0c]),
         UnmarshalError.BadTag,
     )
-    // A bad change inside a ConfChangeV2 fails the whole.
     testing::expect_eq(v2_error([0x12, 0x01, 0x18]), UnmarshalError.Truncated)
     testing::expect_eq(v2_error([0x12, 0x01, 0x00]), UnmarshalError.BadTag)
-    // Go's text, the same for every cause.
     testing::expect_eq(
         "${UnmarshalError.VarintOverflow}",
         "proto: cannot parse invalid wire-format data",
@@ -351,7 +309,6 @@ test "unmarshal errors" {
 }
 
 test "groups nested deep" {
-    // 100000 nested groups of field 1, never closed, then closed.
     var data = List<u8>.filled(100000, 0x0b)
     testing::expect_eq(cc_error(data), UnmarshalError.Truncated)
     data->append(List<u8>.filled(100000, 0x0c))
@@ -359,8 +316,6 @@ test "groups nested deep" {
 }
 
 test "marshal conf change" {
-    // No change: a ConfChangeV2 entry without data, which unmarshals as an
-    // empty ConfChangeV2.
     let none: Entry = marshal_conf_change(null)
     testing::expect_eq(none, Entry{ type: EntryType.ConfChangeV2, .. })
     testing::expect_eq(none.size(), 2)
@@ -378,8 +333,6 @@ test "marshal conf change" {
             ..
         },
     )
-    // An empty ConfChangeV2 marshals to empty data that is set, not absent:
-    // 08 02 22 00, unlike no change at all.
     let empty: Entry = marshal_conf_change(ConfChangeI.V2{ cc: ConfChangeV2.new() })
     testing::expect_eq(empty, Entry{ type: EntryType.ConfChangeV2, data: bytes([]), .. })
     testing::expect_eq(empty.size(), 4)

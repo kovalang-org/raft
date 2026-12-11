@@ -16,8 +16,7 @@
 
 import std
 
-// Why Equivalent found two ConfStates different: both after sorting, and both as
-// given. Formats as Go's error text, with Kova's literal form for the values.
+// Why `equivalent` found two conf states different: both sorted, and both as given.
 pub struct NotEquivalent implements std::Error, std::Format {
     pub sorted: ConfState,
     pub sorted2: ConfState,
@@ -31,8 +30,8 @@ pub fn (e: NotEquivalent).format(out: mut String) {
     )
 }
 
-// Equivalent returns nothing if the inputs describe the same configuration.
-// On mismatch, returns a descriptive error showing the differences.
+// Fails unless both describe the same configuration: the same lists in any order,
+// a null `auto_leave` as false.
 pub fn (cs: ConfState).equivalent(cs2: ConfState) !NotEquivalent {
     let cs1v: ConfState = cs.normalized()
     let cs2v: ConfState = cs2.normalized()
@@ -46,14 +45,12 @@ pub fn (cs: ConfState).equivalent(cs2: ConfState) !NotEquivalent {
     }
 }
 
-// A copy with every list sorted and an unset AutoLeave as false.
 fn (cs: ConfState).normalized() ConfState {
     var c: ConfState = cs.clone()
     c.voters->sort()
     c.learners->sort()
     c.voters_outgoing->sort()
     c.learners_next->sort()
-    // Treat nil AutoLeave as false.
     c.auto_leave = c.get_auto_leave()
     return c
 }

@@ -14,9 +14,7 @@
 //
 // Ported to Kova from etcd-io/raft raftpb/util.go; modified.
 
-// EnsureConfState ensures that cs and all of its optional fields are set.
-// If cs is null, a new ConfState is made. Any unset field is set to its zero
-// value. Returns the resulting cs.
+// `cs`, or an empty one for null, with `auto_leave` set: false if it was null.
 pub fn ensure_conf_state(cs: own ?ConfState) ConfState {
     var c: ConfState = own cs ?? ConfState.new()
     if c.auto_leave == null {
@@ -25,9 +23,8 @@ pub fn ensure_conf_state(cs: own ?ConfState) ConfState {
     return c
 }
 
-// EnsureSnapshotMetadata ensures that m and all of its optional fields are set.
-// If m is null, a new SnapshotMetadata is made. Any unset field is set to its
-// zero value. Returns the resulting m.
+// `m`, or an empty one for null, with every null field set to its zero value,
+// those of `conf_state` too.
 pub fn ensure_snapshot_metadata(m: own ?SnapshotMetadata) SnapshotMetadata {
     var md: SnapshotMetadata = own m ?? SnapshotMetadata.new()
     md.conf_state = ensure_conf_state(own md.conf_state)
@@ -40,9 +37,8 @@ pub fn ensure_snapshot_metadata(m: own ?SnapshotMetadata) SnapshotMetadata {
     return md
 }
 
-// EnsureSnapshot ensures that s and all of its optional fields are set.
-// If s is null, a new Snapshot is made. Any unset field is set to its zero
-// value. Returns the resulting s.
+// `s`, or an empty one for null, its metadata as `ensure_snapshot_metadata` makes it;
+// `data` is left as it is.
 pub fn ensure_snapshot(s: own ?Snapshot) Snapshot {
     var snap: Snapshot = own s ?? Snapshot.new()
     snap.metadata = ensure_snapshot_metadata(own snap.metadata)
