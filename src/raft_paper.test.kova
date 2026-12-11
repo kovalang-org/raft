@@ -1,0 +1,1124 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft raft_paper_test.go; modified.
+//
+// This file contains tests which verify that the scenarios described
+// in the raft paper (https://raft.github.io/raft.pdf) are
+// handled by the raft implementation correctly. Each test focuses on
+// several sentences written in the paper. This could help us to prevent
+// most implementation bugs.
+//
+// Each test is composed of three parts: init, test and check.
+// Init part uses simple and understandable way to simulate the init state.
+// Test part uses Step function to generate the scenario. Check part checks
+// outgoing messages and state.
+
+import std::testing
+import raft::raftpb
+
+test "TestFollowerUpdateTermFromMessage" {
+    StateType.Follower.test_update_term_from_message()
+}
+
+test "TestCandidateUpdateTermFromMessage" {
+    StateType.Candidate.test_update_term_from_message()
+}
+
+test "TestLeaderUpdateTermFromMessage" {
+    StateType.Leader.test_update_term_from_message()
+}
+
+// testUpdateTermFromMessage tests that if one server’s current term is
+// smaller than the other’s, then it updates its current term to the larger
+// value. If a candidate or leader discovers that its term is out of date,
+// it immediately reverts to follower state.
+// Reference: section 5.1
+fn (state: StateType).test_update_term_from_message() {
+    var r: Raft<MemoryStorage> = new_test_raft(
+        1,
+        10,
+        1,
+        new_test_memory_storage([with_peers([1, 2, 3])]),
+    )
+    match state {
+        StateType.Follower => r->become_follower(1, 2)
+        StateType.Candidate => r->become_candidate()
+        StateType.Leader => {
+            r->become_candidate()
+            r->become_leader()
+        }
+        StateType.PreCandidate => {}
+    }
+
+    var m = raftpb::Message.new()
+    m.type = raftpb::MessageType.MsgApp
+    m.term = 2
+    if r->step(m).error != null {}
+
+    testing::expect_eq(r.term, 2)
+    testing::expect_eq(r.state, StateType.Follower)
+}
+
+// TestRejectStaleTermMessage tests that if a server receives a request with
+// a stale term number, it rejects the request.
+// Our implementation ignores the request instead.
+// Reference: section 5.1
+test "TestRejectStaleTermMessage" {
+    var r: Raft<MemoryStorage> = new_test_raft(
+        1,
+        10,
+        1,
+        new_test_memory_storage([with_peers([1, 2, 3])]),
+    )
+    r.step_fn = Raft<MemoryStorage>.fake_step
+    r->load_state(raftpb::HardState{ term: 2, .. })
+
+    var m = raftpb::Message.new()
+    m.type = raftpb::MessageType.MsgApp
+    m.term = r.term - 1
+    if r->step(m).error != null {}
+}
+
+// TestStartAsFollower tests that when servers start up, they begin as followers.
+// Reference: section 5.2
+test "TestStartAsFollower" {
+    let r: Raft<MemoryStorage> = new_test_raft(
+        1,
+        10,
+        1,
+        new_test_memory_storage([with_peers([1, 2, 3])]),
+    )
+    testing::expect_eq(r.state, StateType.Follower)
+}
+
+// TestLeaderBcastBeat tests that if the leader receives a heartbeat tick,
+// it will send a MsgHeartbeat with m.Index = 0, m.LogTerm=0 and empty entries
+// as heartbeat to all followers.
+// Reference: section 5.2
+test "TestLeaderBcastBeat" {
+    // heartbeat interval
+    let hi: i64 = 1
+    var r: Raft<MemoryStorage> = new_test_raft(
+        1,
+        10,
+        hi,
+        new_test_memory_storage([with_peers([1, 2, 3])]),
+    )
+    r->become_candidate()
+    r->become_leader()
+    for i in 0..<10 {
+        must_append_entry(mut r, [raftpb::Entry{ index: u64(i) + 1, .. }])
+    }
+
+    for _ in 0..<hi {
+        r->tick()
+    }
+
+    var msgs: List<raftpb::Message> = r->read_messages()
+    msgs->sort_by(message_less)
+    var want = List<raftpb::Message>.new()
+    for to in [_]u64([2, 3]) {
+        var m: raftpb::Message = new_message(1, to, raftpb::MessageType.MsgHeartbeat)
+        m.term = 1
+        m.commit = 0
+        want->push(own m)
+    }
+    testing::expect_eq(msgs, want)
+}
+
+test "TestFollowerStartElection" {
+    StateType.Follower.test_nonleader_start_election()
+}
+
+test "TestCandidateStartNewElection" {
+    StateType.Candidate.test_nonleader_start_election()
+}
+
+// testNonleaderStartElection tests that if a follower receives no communication
+// over election timeout, it begins an election to choose a new leader. It
+// increments its current term and transitions to candidate state. It then
+// votes for itself and issues RequestVote RPCs in parallel to each of the
+// other servers in the cluster.
+// Reference: section 5.2
+// Also if a candidate fails to obtain a majority, it will time out and
+// start a new election by incrementing its term and initiating another
+// round of RequestVote RPCs.
+// Reference: section 5.2
+fn (state: StateType).test_nonleader_start_election() {
+    // election timeout
+    let et: i64 = 10
+    var r: Raft<MemoryStorage> = new_test_raft(
+        1,
+        et,
+        1,
+        new_test_memory_storage([with_peers([1, 2, 3])]),
+    )
+    match state {
+        StateType.Follower => r->become_follower(1, 2)
+        StateType.Candidate => r->become_candidate()
+        _ => {}
+    }
+
+    for _ in 1..<(2 * et) {
+        r->tick()
+    }
+    r->advance_messages_after_append()
+
+    testing::expect_eq(r.term, 2)
+    testing::expect_eq(r.state, StateType.Candidate)
+    testing::expect(r.trk.votes.get(r.id) ?? false)
+
+    var msgs: List<raftpb::Message> = r->read_messages()
+    msgs->sort_by(message_less)
+    var want = List<raftpb::Message>.new()
+    for to in [_]u64([2, 3]) {
+        var m: raftpb::Message = new_message(1, to, raftpb::MessageType.MsgVote)
+        m.term = 2
+        m.index = 0
+        m.log_term = 0
+        want->push(own m)
+    }
+    testing::expect_eq(msgs, want)
+}
+
+// A vote response in TestLeaderElectionInOneRoundRPC (Go: an entry of its
+// map[uint64]bool, whose order doesn't matter).
+struct Vote {
+    id: u64,
+    granted: bool,
+}
+
+struct ElectionInOneRoundCase {
+    size: usize,
+    votes: List<Vote>,
+    state: StateType,
+}
+
+fn one_round_case(size: usize, votes: []Vote, state: StateType) ElectionInOneRoundCase {
+    return ElectionInOneRoundCase{ size: size, votes: votes.clone(), state: state }
+}
+
+// TestLeaderElectionInOneRoundRPC tests all cases that may happen in
+// leader election during one round of RequestVote RPC:
+// a) it wins the election
+// b) it loses the election
+// c) it is unclear about the result
+// Reference: section 5.2
+test "TestLeaderElectionInOneRoundRPC" {
+    let yes = true
+    let no = false
+    let tests: [13]ElectionInOneRoundCase = [
+        // win the election when receiving votes from a majority of the servers
+        one_round_case(1, [], StateType.Leader),
+        one_round_case(
+            3,
+            [Vote{ id: 2, granted: yes }, Vote{ id: 3, granted: yes }],
+            StateType.Leader,
+        ),
+        one_round_case(3, [Vote{ id: 2, granted: yes }], StateType.Leader),
+        one_round_case(
+            5,
+            [
+                Vote{ id: 2, granted: yes },
+                Vote{ id: 3, granted: yes },
+                Vote{ id: 4, granted: yes },
+                Vote{ id: 5, granted: yes },
+            ],
+            StateType.Leader,
+        ),
+        one_round_case(
+            5,
+            [Vote{ id: 2, granted: yes }, Vote{ id: 3, granted: yes }, Vote{ id: 4, granted: yes }],
+            StateType.Leader,
+        ),
+        one_round_case(
+            5,
+            [Vote{ id: 2, granted: yes }, Vote{ id: 3, granted: yes }],
+            StateType.Leader,
+        ),
+        // return to follower state if it receives vote denial from a majority
+        one_round_case(
+            3,
+            [Vote{ id: 2, granted: no }, Vote{ id: 3, granted: no }],
+            StateType.Follower,
+        ),
+        one_round_case(
+            5,
+            [
+                Vote{ id: 2, granted: no },
+                Vote{ id: 3, granted: no },
+                Vote{ id: 4, granted: no },
+                Vote{ id: 5, granted: no },
+            ],
+            StateType.Follower,
+        ),
+        one_round_case(
+            5,
+            [
+                Vote{ id: 2, granted: yes },
+                Vote{ id: 3, granted: no },
+                Vote{ id: 4, granted: no },
+                Vote{ id: 5, granted: no },
+            ],
+            StateType.Follower,
+        ),
+        // stay in candidate if it does not obtain the majority
+        one_round_case(3, [], StateType.Candidate),
+        one_round_case(5, [Vote{ id: 2, granted: yes }], StateType.Candidate),
+        one_round_case(
+            5,
+            [Vote{ id: 2, granted: no }, Vote{ id: 3, granted: no }],
+            StateType.Candidate,
+        ),
+        one_round_case(5, [], StateType.Candidate),
+    ]
+    for i, tt in tests {
+        var r: Raft<MemoryStorage> = new_test_raft(
+            1,
+            10,
+            1,
+            new_test_memory_storage([with_peers(ids_by_size(tt.size))]),
+        )
+
+        if r->step(new_message(1, 1, raftpb::MessageType.MsgHup)).error != null {}
+        r->advance_messages_after_append()
+        for v in tt.votes {
+            var m: raftpb::Message = new_message(v.id, 1, raftpb::MessageType.MsgVoteResp)
+            m.term = r.term
+            m.reject = !v.granted
+            if r->step(m).error != null {}
+        }
+
+        if r.state != tt.state || r.term != 1 {
+            panic("#${i}: state ${r.state}, term ${r.term}; want ${tt.state}, 1")
+        }
+    }
+}
+
+struct FollowerVoteCase {
+    vote: u64,
+    nvote: u64,
+    wreject: bool,
+}
+
+// TestFollowerVote tests that each follower will vote for at most one
+// candidate in a given term, on a first-come-first-served basis.
+// Reference: section 5.2
+test "TestFollowerVote" {
+    let tests: [6]FollowerVoteCase = [
+        FollowerVoteCase{ vote: NONE, nvote: 2, wreject: false },
+        FollowerVoteCase{ vote: NONE, nvote: 3, wreject: false },
+        FollowerVoteCase{ vote: 2, nvote: 2, wreject: false },
+        FollowerVoteCase{ vote: 3, nvote: 3, wreject: false },
+        FollowerVoteCase{ vote: 2, nvote: 3, wreject: true },
+        FollowerVoteCase{ vote: 3, nvote: 2, wreject: true },
+    ]
+    for i, tt in tests {
+        var r: Raft<MemoryStorage> = new_test_raft(
+            1,
+            10,
+            1,
+            new_test_memory_storage([with_peers([1, 2, 3])]),
+        )
+        r->load_state(raftpb::HardState{ term: 1, vote: tt.vote, .. })
+
+        var m: raftpb::Message = new_message(tt.nvote, 1, raftpb::MessageType.MsgVote)
+        m.term = 1
+        if r->step(m).error != null {}
+
+        var expected: raftpb::Message = new_message(1, tt.nvote, raftpb::MessageType.MsgVoteResp)
+        expected.term = 1
+        if tt.wreject {
+            expected.reject = true
+        }
+        if r.msgs_after_append != List<raftpb::Message>.from([expected.clone()]) {
+            panic("#${i}: msgs ${r.msgs_after_append:?}, want [${expected:?}]")
+        }
+    }
+}
+
+// TestCandidateFallback tests that while waiting for votes,
+// if a candidate receives an AppendEntries RPC from another server claiming
+// to be leader whose term is at least as large as the candidate's current term,
+// it recognizes the leader as legitimate and returns to follower state.
+// Reference: section 5.2
+test "TestCandidateFallback" {
+    for i, term in [_]u64([1, 2]) {
+        var tt: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgApp)
+        tt.term = term
+        var r: Raft<MemoryStorage> = new_test_raft(
+            1,
+            10,
+            1,
+            new_test_memory_storage([with_peers([1, 2, 3])]),
+        )
+        if r->step(new_message(1, 1, raftpb::MessageType.MsgHup)).error != null {}
+        if r.state != StateType.Candidate {
+            panic("#${i}: state ${r.state}, want ${StateType.Candidate}")
+        }
+
+        if r->step(tt).error != null {}
+
+        if r.state != StateType.Follower || r.term != tt.get_term() {
+            panic("#${i}: state ${r.state}, term ${r.term}; want ${StateType.Follower}, ${tt.get_term()}")
+        }
+    }
+}
+
+test "TestFollowerElectionTimeoutRandomized" {
+    StateType.Follower.test_nonleader_election_timeout_randomized()
+}
+
+test "TestCandidateElectionTimeoutRandomized" {
+    StateType.Candidate.test_nonleader_election_timeout_randomized()
+}
+
+// testNonleaderElectionTimeoutRandomized tests that election timeout for
+// follower or candidate is randomized.
+// Reference: section 5.2
+fn (state: StateType).test_nonleader_election_timeout_randomized() {
+    let et: i64 = 10
+    var cfg: Config<MemoryStorage> = new_test_config(
+        1,
+        et,
+        1,
+        new_test_memory_storage([with_peers([1, 2, 3])]),
+    )
+    cfg.logger = Logger.discard()
+    var r: Raft<MemoryStorage> = Raft<MemoryStorage>.new(own cfg)
+    var timeouts = Set<i64>.new()
+    for _ in 0..<(50 * et) {
+        match state {
+            StateType.Follower => r->become_follower(r.term + 1, 2)
+            StateType.Candidate => r->become_candidate()
+            _ => {}
+        }
+
+        var time: i64 = 0
+        for r->read_messages().len() == 0 {
+            r->tick()
+            time += 1
+        }
+        timeouts->add(time)
+    }
+
+    for d in et..<(2 * et) {
+        if !timeouts.contains(d) {
+            panic("timeout in ${d} ticks should happen")
+        }
+    }
+}
+
+test "TestFollowersElectionTimeoutNonconflict" {
+    StateType.Follower.test_nonleaders_election_timeout_nonconflict()
+}
+
+test "TestCandidatesElectionTimeoutNonconflict" {
+    StateType.Candidate.test_nonleaders_election_timeout_nonconflict()
+}
+
+// testNonleadersElectionTimeoutNonconflict tests that in most cases only a
+// single server(follower or candidate) will time out, which reduces the
+// likelihood of split vote in the new election.
+// Reference: section 5.2
+fn (state: StateType).test_nonleaders_election_timeout_nonconflict() {
+    let et: i64 = 10
+    let size: usize = 5
+    var rs = List<Raft<MemoryStorage>>.new()
+    let ids: List<u64> = ids_by_size(size)
+    for k in 0..<size {
+        var cfg: Config<MemoryStorage> = new_test_config(
+            ids[k],
+            et,
+            1,
+            new_test_memory_storage([with_peers(ids)]),
+        )
+        cfg.logger = Logger.discard()
+        rs->push(Raft<MemoryStorage>.new(own cfg))
+    }
+    var conflicts: i64 = 0
+    for _ in 0..<1000 {
+        for r in mut rs {
+            match state {
+                StateType.Follower => r->become_follower(r.term + 1, NONE)
+                StateType.Candidate => r->become_candidate()
+                _ => {}
+            }
+        }
+
+        var timeout_num: i64 = 0
+        for timeout_num == 0 {
+            for r in mut rs {
+                r->tick()
+                if r->read_messages().len() > 0 {
+                    timeout_num += 1
+                }
+            }
+        }
+        // several rafts time out at the same tick
+        if timeout_num > 1 {
+            conflicts += 1
+        }
+    }
+
+    let rate: f64 = f64(conflicts) / 1000.0
+    if rate > 0.3 {
+        panic("conflict rate ${rate} > 0.3")
+    }
+}
+
+// TestLeaderStartReplication tests that when receiving client proposals,
+// the leader appends the proposal to its log as a new entry, then issues
+// AppendEntries RPCs in parallel to each of the other servers to replicate
+// the entry. Also, when sending an AppendEntries RPC, the leader includes
+// the index and term of the entry in its log that immediately precedes
+// the new entries.
+// Also, it writes the new entry into stable storage.
+// Reference: section 5.3
+test "TestLeaderStartReplication" {
+    var r: Raft<MemoryStorage> = new_test_raft(
+        1,
+        10,
+        1,
+        new_test_memory_storage([with_peers([1, 2, 3])]),
+    )
+    r->become_candidate()
+    r->become_leader()
+    commit_noop_entry(mut r)
+    let li: u64 = r.raft_log.last_index()
+
+    if r->step(new_prop(1, 1, "some data")).error != null {}
+
+    testing::expect_eq(r.raft_log.last_index(), li + 1)
+    testing::expect_eq(r.raft_log.committed, li)
+    var msgs: List<raftpb::Message> = r->read_messages()
+    msgs->sort_by(message_less)
+    let wents = List<raftpb::Entry>.from([
+        raftpb::Entry{ term: 1, index: li + 1, data: List<u8>.from("some data"), .. },
+    ])
+    var want = List<raftpb::Message>.new()
+    for to in [_]u64([2, 3]) {
+        var m: raftpb::Message = new_message(1, to, raftpb::MessageType.MsgApp)
+        m.term = 1
+        m.index = li
+        m.log_term = 1
+        m.entries = wents.clone()
+        m.commit = li
+        want->push(own m)
+    }
+    testing::expect_eq(msgs, want)
+    testing::expect_eq(r.raft_log.next_unstable_ents().clone(), wents)
+}
+
+// TestLeaderCommitEntry tests that when the entry has been safely replicated,
+// the leader gives out the applied entries, which can be applied to its state
+// machine.
+// Also, the leader keeps track of the highest index it knows to be committed,
+// and it includes that index in future AppendEntries RPCs so that the other
+// servers eventually find out.
+// Reference: section 5.3
+test "TestLeaderCommitEntry" {
+    var r: Raft<MemoryStorage> = new_test_raft(
+        1,
+        10,
+        1,
+        new_test_memory_storage([with_peers([1, 2, 3])]),
+    )
+    r->become_candidate()
+    r->become_leader()
+    commit_noop_entry(mut r)
+    let li: u64 = r.raft_log.last_index()
+    if r->step(new_prop(1, 1, "some data")).error != null {}
+
+    for m in r->read_messages() {
+        if r->step(accept_and_reply(m)).error != null {}
+    }
+
+    testing::expect_eq(r.raft_log.committed, li + 1)
+    testing::expect_eq(
+        r.raft_log.next_committed_ents(true),
+        List<raftpb::Entry>.from([
+            raftpb::Entry{ term: 1, index: li + 1, data: List<u8>.from("some data"), .. },
+        ]),
+    )
+    var msgs: List<raftpb::Message> = r->read_messages()
+    msgs->sort_by(message_less)
+    for i, m in msgs {
+        testing::expect_eq(m.get_to(), u64(i + 2))
+        testing::expect_eq(m.get_type(), raftpb::MessageType.MsgApp)
+        testing::expect_eq(m.get_commit(), li + 1)
+    }
+}
+
+struct AcknowledgeCommitCase {
+    size: usize,
+    non_leader_acceptors: List<u64>,
+    wack: bool,
+}
+
+fn acknowledge_case(size: usize, acceptors: []u64, wack: bool) AcknowledgeCommitCase {
+    return AcknowledgeCommitCase{ size: size, non_leader_acceptors: acceptors.clone(), wack: wack }
+}
+
+// TestLeaderAcknowledgeCommit tests that a log entry is committed once the
+// leader that created the entry has replicated it on a majority of the servers.
+// Reference: section 5.3
+test "TestLeaderAcknowledgeCommit" {
+    let tests: [9]AcknowledgeCommitCase = [
+        acknowledge_case(1, [], true),
+        acknowledge_case(3, [], false),
+        acknowledge_case(3, [2], true),
+        acknowledge_case(3, [2, 3], true),
+        acknowledge_case(5, [], false),
+        acknowledge_case(5, [2], false),
+        acknowledge_case(5, [2, 3], true),
+        acknowledge_case(5, [2, 3, 4], true),
+        acknowledge_case(5, [2, 3, 4, 5], true),
+    ]
+    for i, tt in tests {
+        var r: Raft<MemoryStorage> = new_test_raft(
+            1,
+            10,
+            1,
+            new_test_memory_storage([with_peers(ids_by_size(tt.size))]),
+        )
+        r->become_candidate()
+        r->become_leader()
+        commit_noop_entry(mut r)
+        let li: u64 = r.raft_log.last_index()
+        if r->step(new_prop(1, 1, "some data")).error != null {}
+        r->advance_messages_after_append()
+        // Go ranges over r.msgs as it was before the loop's Steps.
+        let msgs: List<raftpb::Message> = r.msgs.clone()
+        for m in msgs {
+            if tt.non_leader_acceptors.contains(m.get_to()) {
+                if r->step(accept_and_reply(m)).error != null {}
+            }
+        }
+
+        if (r.raft_log.committed > li) != tt.wack {
+            panic("#${i}: committed ${r.raft_log.committed} > ${li} = ${!tt.wack}, want ${tt.wack}")
+        }
+    }
+}
+
+// TestLeaderCommitPrecedingEntries tests that when leader commits a log entry,
+// it also commits all preceding entries in the leader’s log, including
+// entries created by previous leaders.
+// Also, it applies the entry to its local state machine (in log order).
+// Reference: section 5.3
+test "TestLeaderCommitPrecedingEntries" {
+    let tests: [4]List<raftpb::Entry> = [
+        List<raftpb::Entry>.new(),
+        from_index(1).terms([2]),
+        from_index(1).terms([1, 2]),
+        from_index(1).terms([1]),
+    ]
+    for i, tt in tests {
+        var storage: MemoryStorage = new_test_memory_storage([with_peers([1, 2, 3])])
+        if storage->append(tt).error != null {}
+        var r: Raft<MemoryStorage> = new_test_raft(1, 10, 1, own storage)
+        r->load_state(raftpb::HardState{ term: 2, .. })
+        r->become_candidate()
+        r->become_leader()
+        if r->step(new_prop(1, 1, "some data")).error != null {}
+
+        for m in r->read_messages() {
+            if r->step(accept_and_reply(m)).error != null {}
+        }
+
+        let li = u64(tt.len())
+        var want: List<raftpb::Entry> = tt.clone()
+        want->push(raftpb::Entry{ term: 3, index: li + 1, .. })
+        want->push(raftpb::Entry{ term: 3, index: li + 2, data: List<u8>.from("some data"), .. })
+        let got: List<raftpb::Entry> = r.raft_log.next_committed_ents(true)
+        if got != want {
+            panic("#${i}: ents ${got:?}, want ${want:?}")
+        }
+    }
+}
+
+struct FollowerCommitCase {
+    ents: List<raftpb::Entry>,
+    commit: u64,
+}
+
+// `&pb.Entry{Term: term, Index: index, Data: []byte(data)}`.
+fn data_entry_at(term: u64, index: u64, data: String) raftpb::Entry {
+    return raftpb::Entry{ term: term, index: index, data: List<u8>.from(data), .. }
+}
+
+// TestFollowerCommitEntry tests that once a follower learns that a log entry
+// is committed, it applies the entry to its local state machine (in log order).
+// Reference: section 5.3
+test "TestFollowerCommitEntry" {
+    let tests: [4]FollowerCommitCase = [
+        FollowerCommitCase{
+            ents: List<raftpb::Entry>.from([data_entry_at(1, 1, "some data")]),
+            commit: 1,
+        },
+        FollowerCommitCase{
+            ents: List<raftpb::Entry>.from([
+                data_entry_at(1, 1, "some data"),
+                data_entry_at(1, 2, "some data2"),
+            ]),
+            commit: 2,
+        },
+        FollowerCommitCase{
+            ents: List<raftpb::Entry>.from([
+                data_entry_at(1, 1, "some data2"),
+                data_entry_at(1, 2, "some data"),
+            ]),
+            commit: 2,
+        },
+        FollowerCommitCase{
+            ents: List<raftpb::Entry>.from([
+                data_entry_at(1, 1, "some data"),
+                data_entry_at(1, 2, "some data2"),
+            ]),
+            commit: 1,
+        },
+    ]
+    for i, tt in tests {
+        var r: Raft<MemoryStorage> = new_test_raft(
+            1,
+            10,
+            1,
+            new_test_memory_storage([with_peers([1, 2, 3])]),
+        )
+        r->become_follower(1, 2)
+
+        var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgApp)
+        m.term = 1
+        m.entries = tt.ents.clone()
+        m.commit = tt.commit
+        if r->step(m).error != null {}
+
+        testing::expect_eq(r.raft_log.committed, tt.commit)
+        let got: List<raftpb::Entry> = r.raft_log.next_committed_ents(true)
+        if got != tt.ents[..<usize(tt.commit)] {
+            panic("#${i}: ents ${got:?}, want the first ${tt.commit} of ${tt.ents:?}")
+        }
+    }
+}
+
+struct FollowerCheckMsgAppCase {
+    term: u64,
+    index: u64,
+    windex: u64,
+    wreject: bool,
+    wreject_hint: u64,
+    wlogterm: u64,
+}
+
+// TestFollowerCheckMsgApp tests that if the follower does not find an
+// entry in its log with the same index and term as the one in AppendEntries RPC,
+// then it refuses the new entries. Otherwise it replies that it accepts the
+// append entries.
+// Reference: section 5.3
+test "TestFollowerCheckMsgApp" {
+    let ents: List<raftpb::Entry> = from_index(1).terms([1, 2])
+    let tests: [5]FollowerCheckMsgAppCase = [
+        // match with committed entries
+        FollowerCheckMsgAppCase{
+            term: 0,
+            index: 0,
+            windex: 1,
+            wreject: false,
+            wreject_hint: 0,
+            wlogterm: 0,
+        },
+        FollowerCheckMsgAppCase{
+            term: ents[0].get_term(),
+            index: ents[0].get_index(),
+            windex: 1,
+            wreject: false,
+            wreject_hint: 0,
+            wlogterm: 0,
+        },
+        // match with uncommitted entries
+        FollowerCheckMsgAppCase{
+            term: ents[1].get_term(),
+            index: ents[1].get_index(),
+            windex: 2,
+            wreject: false,
+            wreject_hint: 0,
+            wlogterm: 0,
+        },
+        // unmatch with existing entry
+        FollowerCheckMsgAppCase{
+            term: ents[0].get_term(),
+            index: ents[1].get_index(),
+            windex: ents[1].get_index(),
+            wreject: true,
+            wreject_hint: 1,
+            wlogterm: 1,
+        },
+        // unexisting entry
+        FollowerCheckMsgAppCase{
+            term: ents[1].get_term() + 1,
+            index: ents[1].get_index() + 1,
+            windex: ents[1].get_index() + 1,
+            wreject: true,
+            wreject_hint: 2,
+            wlogterm: 2,
+        },
+    ]
+    for i, tt in tests {
+        var storage: MemoryStorage = new_test_memory_storage([with_peers([1, 2, 3])])
+        if storage->append(ents).error != null {}
+        var r: Raft<MemoryStorage> = new_test_raft(1, 10, 1, own storage)
+        r->load_state(raftpb::HardState{ commit: 1, .. })
+        r->become_follower(2, 2)
+
+        var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgApp)
+        m.term = 2
+        m.log_term = tt.term
+        m.index = tt.index
+        if r->step(m).error != null {}
+
+        var expected: raftpb::Message = new_message(1, 2, raftpb::MessageType.MsgAppResp)
+        expected.term = 2
+        expected.index = tt.windex
+        if tt.wreject {
+            expected.reject = true
+            expected.reject_hint = tt.wreject_hint
+            expected.log_term = tt.wlogterm
+        }
+        let msgs: List<raftpb::Message> = r->read_messages()
+        if msgs != List<raftpb::Message>.from([expected.clone()]) {
+            panic("#${i}: msgs ${msgs:?}, want [${expected:?}]")
+        }
+    }
+}
+
+struct FollowerAppendEntriesCase {
+    index: u64,
+    term: u64,
+    ents: List<raftpb::Entry>,
+    wents: List<raftpb::Entry>,
+    wunstable: List<raftpb::Entry>,
+}
+
+// TestFollowerAppendEntries tests that when AppendEntries RPC is valid,
+// the follower will delete the existing conflict entry and all that follow it,
+// and append any new entries not already in the log.
+// Also, it writes the new entry into stable storage.
+// Reference: section 5.3
+test "TestFollowerAppendEntries" {
+    let tests: [4]FollowerAppendEntriesCase = [
+        FollowerAppendEntriesCase{
+            index: 2,
+            term: 2,
+            ents: from_index(3).terms([3]),
+            wents: from_index(1).terms([1, 2, 3]),
+            wunstable: from_index(3).terms([3]),
+        },
+        FollowerAppendEntriesCase{
+            index: 1,
+            term: 1,
+            ents: from_index(2).terms([3, 4]),
+            wents: from_index(1).terms([1, 3, 4]),
+            wunstable: from_index(2).terms([3, 4]),
+        },
+        FollowerAppendEntriesCase{
+            index: 0,
+            term: 0,
+            ents: from_index(1).terms([1]),
+            wents: from_index(1).terms([1, 2]),
+            wunstable: no_entries(),
+        },
+        FollowerAppendEntriesCase{
+            index: 0,
+            term: 0,
+            ents: from_index(1).terms([3]),
+            wents: from_index(1).terms([3]),
+            wunstable: from_index(1).terms([3]),
+        },
+    ]
+    for i, tt in tests {
+        var storage: MemoryStorage = new_test_memory_storage([with_peers([1, 2, 3])])
+        if storage->append(from_index(1).terms([1, 2])).error != null {}
+        var r: Raft<MemoryStorage> = new_test_raft(1, 10, 1, own storage)
+        r->become_follower(2, 2)
+
+        var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgApp)
+        m.term = 2
+        m.log_term = tt.term
+        m.index = tt.index
+        m.entries = tt.ents.clone()
+        if r->step(m).error != null {}
+
+        let all: List<raftpb::Entry> = r.raft_log.all_entries()
+        if all != tt.wents {
+            panic("#${i}: ents ${all:?}, want ${tt.wents:?}")
+        }
+        if r.raft_log.next_unstable_ents() != tt.wunstable {
+            panic("#${i}: unstable ${r.raft_log.next_unstable_ents():?}, want ${tt.wunstable:?}")
+        }
+    }
+}
+
+// TestLeaderSyncFollowerLog tests that the leader could bring a follower's log
+// into consistency with its own.
+// Reference: section 5.3, figure 7
+test "TestLeaderSyncFollowerLog" {
+    let ents: List<raftpb::Entry> = from_index(0).terms([0, 1, 1, 1, 4, 4, 5, 5, 6, 6, 6])
+    let term: u64 = 8
+    let tests: [6]List<raftpb::Entry> = [
+        from_index(0).terms([0, 1, 1, 1, 4, 4, 5, 5, 6, 6]),
+        from_index(0).terms([0, 1, 1, 1, 4, 4]),
+        from_index(0).terms([0, 1, 1, 1, 4, 4, 5, 5, 6, 6, 6, 6]),
+        from_index(0).terms([0, 1, 1, 1, 4, 4, 5, 5, 6, 6, 6, 7, 7]),
+        from_index(0).terms([0, 1, 1, 1, 4, 4, 4, 4]),
+        from_index(0).terms([0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 3]),
+    ]
+    for i, tt in tests {
+        var lead_storage: MemoryStorage = new_test_memory_storage([with_peers([1, 2, 3])])
+        if lead_storage->append(ents).error != null {}
+        var lead: Raft<MemoryStorage> = new_test_raft(1, 10, 1, own lead_storage)
+        let last: u64 = lead.raft_log.last_index()
+        lead->load_state(raftpb::HardState{ term: term, commit: last, .. })
+        var follower_storage: MemoryStorage = new_test_memory_storage([with_peers([1, 2, 3])])
+        if follower_storage->append(tt).error != null {}
+        var follower: Raft<MemoryStorage> = new_test_raft(2, 10, 1, own follower_storage)
+        follower->load_state(raftpb::HardState{ term: term - 1, .. })
+        // It is necessary to have a three-node cluster.
+        // The second may have more up-to-date log than the first one, so the
+        // first node needs the vote from the third node to become the leader.
+        var peers = List<?StateMachine>.new()
+        peers->push(StateMachine.Node{ r: own lead })
+        peers->push(StateMachine.Node{ r: own follower })
+        peers->push(StateMachine.BlackHole)
+        var n: Network = new_network(own peers)
+        n->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
+        // The election occurs in the term after the one we loaded with
+        // lead.loadState above.
+        var resp: raftpb::Message = new_message(3, 1, raftpb::MessageType.MsgVoteResp)
+        resp.term = term + 1
+        n->send([resp])
+
+        var prop: raftpb::Message = new_message(1, 1, raftpb::MessageType.MsgProp)
+        prop.entries->push(raftpb::Entry{ .. })
+        n->send([prop])
+
+        let d: String = diffu(n.raft(1).raft_log.ltoa(), n.raft(2).raft_log.ltoa())
+        if d != "" {
+            panic("#${i}: ${d}")
+        }
+    }
+}
+
+struct VoteRequestCase {
+    ents: List<raftpb::Entry>,
+    wterm: u64,
+}
+
+// TestVoteRequest tests that the vote request includes information about the candidate’s log
+// and are sent to all of the other nodes.
+// Reference: section 5.4.1
+test "TestVoteRequest" {
+    let tests: [2]VoteRequestCase = [
+        VoteRequestCase{ ents: from_index(1).terms([1]), wterm: 2 },
+        VoteRequestCase{ ents: from_index(1).terms([1, 2]), wterm: 3 },
+    ]
+    for j, tt in tests {
+        var r: Raft<MemoryStorage> = new_test_raft(
+            1,
+            10,
+            1,
+            new_test_memory_storage([with_peers([1, 2, 3])]),
+        )
+        var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgApp)
+        m.term = tt.wterm - 1
+        m.log_term = 0
+        m.index = 0
+        m.entries = tt.ents.clone()
+        if r->step(m).error != null {}
+        r->read_messages()
+
+        for _ in 1..<(r.election_timeout * 2) {
+            r->tick_election()
+        }
+
+        var msgs: List<raftpb::Message> = r->read_messages()
+        msgs->sort_by(message_less)
+        if msgs.len() != 2 {
+            panic("#${j}: ${msgs.len()} messages, want 2")
+        }
+        let last: raftpb::Entry = tt.ents[tt.ents.len() - 1]
+        for i, vote in msgs {
+            let got = "${vote.get_type()} to ${vote.get_to()} term ${vote.get_term()} index ${vote.get_index()} log term ${vote.get_log_term()}"
+            let want = "MsgVote to ${i + 2} term ${tt.wterm} index ${last.get_index()} log term ${last.get_term()}"
+            if got != want {
+                panic("#${j}.${i}: ${got}, want ${want}")
+            }
+        }
+    }
+}
+
+struct VoterCase {
+    ents: List<raftpb::Entry>,
+    logterm: u64,
+    index: u64,
+
+    wreject: bool,
+}
+
+fn voter_case(ents: own List<raftpb::Entry>, logterm: u64, index: u64, wreject: bool) VoterCase {
+    return VoterCase{ ents: own ents, logterm: logterm, index: index, wreject: wreject }
+}
+
+// TestVoter tests the voter denies its vote if its own log is more up-to-date
+// than that of the candidate.
+// Reference: section 5.4.1
+test "TestVoter" {
+    let tests: [10]VoterCase = [
+        // same logterm
+        voter_case(from_index(1).terms([1]), 1, 1, false),
+        voter_case(from_index(1).terms([1]), 1, 2, false),
+        voter_case(from_index(1).terms([1, 1]), 1, 1, true),
+        // candidate higher logterm
+        voter_case(from_index(1).terms([1]), 2, 1, false),
+        voter_case(from_index(1).terms([1]), 2, 2, false),
+        voter_case(from_index(1).terms([1, 1]), 2, 1, false),
+        // voter higher logterm
+        voter_case(from_index(1).terms([2]), 1, 1, true),
+        voter_case(from_index(1).terms([2]), 1, 2, true),
+        voter_case(from_index(1).terms([2, 2]), 1, 1, true),
+        voter_case(from_index(1).terms([1, 1]), 1, 1, true),
+    ]
+    for i, tt in tests {
+        var storage: MemoryStorage = new_test_memory_storage([with_peers([1, 2])])
+        if storage->append(tt.ents).error != null {}
+        var r: Raft<MemoryStorage> = new_test_raft(1, 10, 1, own storage)
+
+        var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgVote)
+        m.term = 3
+        m.log_term = tt.logterm
+        m.index = tt.index
+        if r->step(m).error != null {}
+
+        let msgs: List<raftpb::Message> = r->read_messages()
+        if msgs.len() != 1 {
+            panic("#${i}: ${msgs.len()} messages, want 1")
+        }
+        let got: raftpb::Message = msgs[0]
+        if got.get_type() != raftpb::MessageType.MsgVoteResp || got.get_reject() != tt.wreject {
+            panic("#${i}: ${got.get_type()} reject ${got.get_reject()}, want MsgVoteResp reject ${tt.wreject}")
+        }
+    }
+}
+
+struct CurrentTermCommitCase {
+    index: u64,
+    wcommit: u64,
+}
+
+// TestLeaderOnlyCommitsLogFromCurrentTerm tests that only log entries from the leader’s
+// current term are committed by counting replicas.
+// Reference: section 5.4.2
+test "TestLeaderOnlyCommitsLogFromCurrentTerm" {
+    let ents: List<raftpb::Entry> = from_index(1).terms([1, 2])
+    let tests: [3]CurrentTermCommitCase = [
+        // do not commit log entries in previous terms
+        CurrentTermCommitCase{ index: 1, wcommit: 0 },
+        CurrentTermCommitCase{ index: 2, wcommit: 0 },
+        // commit log in current term
+        CurrentTermCommitCase{ index: 3, wcommit: 3 },
+    ]
+    for i, tt in tests {
+        var storage: MemoryStorage = new_test_memory_storage([with_peers([1, 2])])
+        if storage->append(ents).error != null {}
+        var r: Raft<MemoryStorage> = new_test_raft(1, 10, 1, own storage)
+        r->load_state(raftpb::HardState{ term: 2, .. })
+        // become leader at term 3
+        r->become_candidate()
+        r->become_leader()
+        r->read_messages()
+        // propose a entry to current term
+        var prop: raftpb::Message = new_message(1, 1, raftpb::MessageType.MsgProp)
+        prop.entries->push(raftpb::Entry{ .. })
+        if r->step(prop).error != null {}
+
+        var resp: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgAppResp)
+        resp.term = r.term
+        resp.index = tt.index
+        if r->step(resp).error != null {}
+        r->advance_messages_after_append()
+        if r.raft_log.committed != tt.wcommit {
+            panic("#${i}: commit ${r.raft_log.committed}, want ${tt.wcommit}")
+        }
+    }
+}
+
+// messageSlice's order: by To, then Type, then From.
+fn message_less(a: raftpb::Message, b: raftpb::Message) bool {
+    if a.get_to() != b.get_to() {
+        return a.get_to() < b.get_to()
+    }
+    let at: i32 = a.get_type().number()
+    let bt: i32 = b.get_type().number()
+    if at != bt {
+        return at < bt
+    }
+    return a.get_from() < b.get_from()
+}
+
+// commitNoopEntry commits the leader's empty entry: it acks the appends,
+// then stores and applies the log. The storage is the node's own (Go passes
+// it beside the node, which shares it).
+fn commit_noop_entry(r: mut Raft<MemoryStorage>) {
+    if r.state != StateType.Leader {
+        panic("it should only be used when it is the leader")
+    }
+    r->bcast_append()
+    // simulate the response of MsgApp
+    let msgs: List<raftpb::Message> = r->read_messages()
+    for m in msgs {
+        if (
+            m.get_type() != raftpb::MessageType.MsgApp
+            || m.entries.len() != 1
+            || m.entries[0].data != null
+        ) {
+            panic("not a message to append noop entry")
+        }
+        if r->step(accept_and_reply(m)).error != null {}
+    }
+    // ignore further messages to refresh followers' commit index
+    r->read_messages()
+    let unstable: List<raftpb::Entry> = r.raft_log.next_unstable_ents().clone()
+    if r.raft_log.storage->append(unstable).error != null {
+        panic("append to storage failed")
+    }
+    r.raft_log->applied_to(r.raft_log.committed, 0)  // size
+    r.raft_log->stable_to(r.raft_log.last_entry_id(), mut r.logger)
+}
+
+fn accept_and_reply(m: raftpb::Message) raftpb::Message {
+    if m.get_type() != raftpb::MessageType.MsgApp {
+        panic("type should be MsgApp")
+    }
+    return raftpb::Message{
+        type: raftpb::MessageType.MsgAppResp,
+        to: m.from,
+        from: m.to,
+        term: m.term,
+        index: m.get_index() + u64(m.entries.len()),
+        entries: List<raftpb::Entry>.new(),
+        responses: List<raftpb::Message>.new(),
+        ..
+    }
+}

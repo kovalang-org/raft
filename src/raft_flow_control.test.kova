@@ -1,0 +1,125 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft raft_flow_control_test.go; modified.
+
+import std::testing
+import raft::raftpb
+
+// A leader of nodes 1 and 2 whose progress of 2 is in replicate state, its
+// inflights window filled with proposals.
+fn leader_with_full_window(check_sends: bool) Raft<MemoryStorage> {
+    var r: Raft<MemoryStorage> = new_test_raft(
+        1,
+        5,
+        1,
+        new_test_memory_storage([with_peers([1, 2])]),
+    )
+    r->become_candidate()
+    r->become_leader()
+
+    // force the progress to be in replicate state
+    r.trk.progress->at(2)->become_replicate()
+    // fill in the inflights window
+    for _ in 0..<r.trk.max_inflight {
+        if r->step(new_prop(1, 1, "somedata")).error != null {}
+        let ms: List<raftpb::Message> = r->read_messages()
+        if check_sends {
+            testing::expect_eq(ms.len(), 1)
+            testing::expect_eq(ms[0].get_type(), raftpb::MessageType.MsgApp)
+        }
+    }
+    return r
+}
+
+// TestMsgAppFlowControlFull ensures:
+// 1. msgApp can fill the sending window until full
+// 2. when the window is full, no more msgApp can be sent.
+test "TestMsgAppFlowControlFull" {
+    var r: Raft<MemoryStorage> = leader_with_full_window(true)
+
+    // ensure 1
+    testing::expect(r.trk.progress.at(2).is_paused())
+
+    // ensure 2
+    for _ in 0..<10 {
+        if r->step(new_prop(1, 1, "somedata")).error != null {}
+        testing::expect_eq(r->read_messages().len(), 0)
+    }
+}
+
+// TestMsgAppFlowControlMoveForward ensures msgAppResp can move
+// forward the sending window correctly:
+// 1. valid msgAppResp.index moves the windows to pass all smaller or equal index.
+// 2. out-of-dated msgAppResp has no effect on the sliding window.
+test "TestMsgAppFlowControlMoveForward" {
+    var r: Raft<MemoryStorage> = leader_with_full_window(false)
+
+    // 1 is noop, 2 is the first proposal we just sent.
+    // so we start with 2.
+    for tt in 2..<r.trk.max_inflight {
+        // move forward the window
+        var resp: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgAppResp)
+        resp.index = u64(tt)
+        if r->step(resp).error != null {}
+        r->read_messages()
+
+        // fill in the inflights window again
+        if r->step(new_prop(1, 1, "somedata")).error != null {}
+        let ms: List<raftpb::Message> = r->read_messages()
+        testing::expect_eq(ms.len(), 1)
+        testing::expect_eq(ms[0].get_type(), raftpb::MessageType.MsgApp)
+
+        // ensure 1
+        testing::expect(r.trk.progress.at(2).is_paused())
+
+        // ensure 2
+        for i in 0..<tt {
+            var old: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgAppResp)
+            old.index = u64(i)
+            if r->step(old).error != null {}
+            testing::expect(r.trk.progress.at(2).is_paused())
+        }
+    }
+}
+
+// TestMsgAppFlowControlRecvHeartbeat ensures a heartbeat response
+// frees one slot if the window is full.
+test "TestMsgAppFlowControlRecvHeartbeat" {
+    var r: Raft<MemoryStorage> = leader_with_full_window(false)
+
+    for tt in 1..<5 {
+        // recv tt msgHeartbeatResp and expect one free slot
+        for _ in 0..<tt {
+            testing::expect(r.trk.progress.at(2).is_paused())
+            // Unpauses the progress, sends an empty MsgApp, and pauses it again.
+            if r->step(new_message(2, 1, raftpb::MessageType.MsgHeartbeatResp)).error != null {}
+            let ms: List<raftpb::Message> = r->read_messages()
+            testing::expect_eq(ms.len(), 1)
+            testing::expect_eq(ms[0].get_type(), raftpb::MessageType.MsgApp)
+            testing::expect_eq(ms[0].entries.len(), 0)
+        }
+
+        // No more appends are sent if there are no heartbeats.
+        for _ in 0..<10 {
+            testing::expect(r.trk.progress.at(2).is_paused())
+            if r->step(new_prop(1, 1, "somedata")).error != null {}
+            testing::expect_eq(r->read_messages().len(), 0)
+        }
+
+        // clear all pending messages.
+        if r->step(new_message(2, 1, raftpb::MessageType.MsgHeartbeatResp)).error != null {}
+        r->read_messages()
+    }
+}
