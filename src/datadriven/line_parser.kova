@@ -18,7 +18,9 @@ import std
 
 // A directive line that doesn't parse.
 pub struct ParseError implements std::Error, std::Equality, std::Format {
+    // 1-based, in `line`.
     pub column: usize,
+    // The directive line, trimmed.
     pub line: String,
 }
 
@@ -26,25 +28,20 @@ pub fn (e: ParseError).format(out: mut String) {
     out->append("cannot parse directive at column ${e.column}: ${e.line}")
 }
 
-// A parsed directive line: the command and its arguments.
 pub struct Directive implements std::Equality {
+    // The first word; empty for a blank line.
     pub cmd: String,
     pub cmd_args: List<CmdArg>,
 }
 
-// Parses a directive line of the form
-//
-//     <command> [arg | arg=val | arg=(val1, val2, ...)]...
-//
-// An empty (or all-space) line gives an empty command. Values in parentheses may nest
-// parentheses; only top-level commas split them.
+// Parses `<command> [arg | arg=val | arg=(val1, val2, ...)]...`. Values in parentheses may
+// hold parentheses; only top-level commas split them.
 pub fn parse_line(text: String) Directive!ParseError {
     let line: String = text.trim()
     var d = Directive{ cmd: "", cmd_args: List<CmdArg>.new() }
     if line.len() == 0 {
         return d
     }
-    // `p` is where the rest of the line starts, as Go's `line` after each cut.
     var p: usize = until(line, 0, false)
     d.cmd = line[..<p].clone()
     p = skip_space(line, p)
@@ -95,8 +92,6 @@ pub fn parse_line(text: String) Directive!ParseError {
     return d
 }
 
-// The position of the first space at or after `from` (or `=` too, with `or_equals`), else
-// the end of the line.
 fn until(line: String, from: usize, or_equals: bool) usize {
     for i in from..<line.len() {
         if line[i] == ' ' || (or_equals && line[i] == '=') {

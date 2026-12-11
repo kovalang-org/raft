@@ -1,6 +1,3 @@
-// A line diff for mismatch reports, in unified format (what Go's go-difflib gives the
-// upstream runner): hunks of changes with `context` unchanged lines around them.
-
 import std
 
 enum Op implements std::Equality {
@@ -9,13 +6,14 @@ enum Op implements std::Equality {
     Insert,
 }
 
-// One step of the edit script; `a` and `b` are the positions in each side before the step.
 struct Edit {
     op: Op,
     a: usize,
     b: usize,
 }
 
+// The lines of `b` against those of `a`, in `diff -u` format without the file names: hunks
+// of changes with up to `context` unchanged lines around them; "" when they are equal.
 pub fn unified_diff(a: []String, b: []String, context: usize) String {
     let edits: List<Edit> = edit_script(a, b)
     var out = ""
@@ -25,15 +23,13 @@ pub fn unified_diff(a: []String, b: []String, context: usize) String {
             k += 1
             continue
         }
-        // A hunk: from `context` lines before this change to `context` lines after the last
-        // change that is at most 2*context unchanged lines from the one before it.
         let start: usize
         if k > context {
             start = k - context
         } else {
             start = 0
         }
-        var end: usize = k + 1  // one past the last change so far
+        var end: usize = k + 1
         var j: usize = k + 1
         for j < edits.len() && j - end <= 2 * context {
             if edits[j].op != Op.Keep {
@@ -70,8 +66,6 @@ pub fn unified_diff(a: []String, b: []String, context: usize) String {
     return out
 }
 
-// difflib's range: `start,length` (1-based), just `start` for one line, and the line
-// before for none.
 fn range_text(start: usize, length: usize) String {
     if length == 1 {
         return "${start + 1}"
@@ -82,12 +76,10 @@ fn range_text(start: usize, length: usize) String {
     return "${start + 1},${length}"
 }
 
-// A shortest edit script from a longest common subsequence.
 fn edit_script(a: []String, b: []String) List<Edit> {
     let n: usize = a.len()
     let m: usize = b.len()
     let w: usize = m + 1
-    // lcs[i*w + j]: length of a longest common subsequence of a[i..] and b[j..].
     var lcs = List<u32>.filled((n + 1) * w, 0)
     for i in (0..<n).reversed() {
         for j in (0..<m).reversed() {

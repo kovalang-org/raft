@@ -1,13 +1,11 @@
 import std::testing
 
-// Echoes the directive back: its full command, then its input.
 struct Echo implements Handler {}
 
 fn (_: mut Echo)->handle(d: TestData) String {
     return "${d}"
 }
 
-// Returns each directive's input with its blank lines kept: `----` `----` output.
 struct Verbatim implements Handler {}
 
 fn (_: mut Verbatim)->handle(d: TestData) String {
@@ -119,7 +117,6 @@ const SCENARIO: String = """
 
     """
 
-// Runs echo directives with Echo and verbatim/noop ones with Verbatim.
 struct Mixed implements Handler {}
 
 fn (_: mut Mixed)->handle(d: TestData) String {

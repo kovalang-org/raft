@@ -14,8 +14,8 @@
 //
 // Ported to Kova from cockroachdb/datadriven datadriven.go; modified.
 //
-// Package datadriven runs scenario files: a port of what upstream uses of
-// github.com/cockroachdb/datadriven (v1.0.3).
+// Runs scenario files for tests: the part of cockroachdb/datadriven (v1.0.3) that raft's
+// tests use.
 //
 // A file is a sequence of directives:
 //
@@ -28,9 +28,9 @@
 // Expected output holding blank lines sits between `----` `----` lines and ends with
 // `----` `----` and a blank line. A directive line ending in `\` continues on the next.
 //
-// `run_test` hands each directive to a `Handler` and compares what it returns with the
-// expected output; the first mismatch panics with a diff. With the environment variable
-// `DATADRIVEN_REWRITE=1`, it writes the file back with the handler's output instead.
+// `run_test` hands each directive to a `Handler` as a `TestData` and compares what it
+// returns with the expected output; with `DATADRIVEN_REWRITE=1` in the environment, it
+// writes the outputs into the file instead.
 import std
 import std::env
 import std::fs
@@ -39,46 +39,45 @@ import std::stderr
 // One argument of a directive: `key`, `key=val` or `key=(val1, val2)`.
 pub struct CmdArg implements std::Equality, std::Format {
     pub key: String,
+    // None for `key`, one for `key=val` (empty for `key=`), one per comma-separated value for
+    // `key=(…)`.
     pub vals: List<String>,
 }
 
 // One directive of a scenario file.
 pub struct TestData implements std::Format {
-    // Position of the directive (`file:line`), for messages.
+    // `file:line` of the directive's first line, for messages.
     pub pos: String,
-    // The command; the first word of the directive line.
     pub cmd: String,
-    // The arguments after the command.
     pub cmd_args: List<CmdArg>,
-    // The lines between the directive and `----`, trimmed.
+    // The lines between the directive line and `----`, trimmed.
     pub input: String,
-    // The expected output; ends in a newline unless empty.
+    // Ends in a newline unless empty.
     pub expected: String,
     // Whether the file is being rewritten rather than checked.
     pub rewrite: bool,
 }
 
-// What runs each directive and returns its output.
 pub interface Handler {
+    // The output of directive `d`; a missing final newline is added.
     fn (h: mut Self)->handle(d: TestData) String
 }
 
-// Largest scenario file read.
 const MAX_FILE_SIZE: usize = 16 << 20
 
 const REWRITE_ENV: String = "DATADRIVEN_REWRITE"
 
-// Runs the scenario file at `path` against `h`: panics at the first directive whose output
-// differs from the expected one. Rewrites the file instead when `DATADRIVEN_REWRITE=1`.
+// Runs each directive of the scenario file at `path` through `h`; panics at the first output
+// that differs from the expected one, showing the difference. With `DATADRIVEN_REWRITE=1` in
+// the environment, writes the outputs into the file instead. Each directive's `pos` and
+// `full_cmd()` go to stderr before it runs, so a failed test's stderr ends with the directive
+// it failed in.
 pub fn run_test(path: String, h: mut Handler, io: std::Io) !std::IoError {
     var file = try fs::FileReader.open(path, io)
     let text: String = try file->read_all(MAX_FILE_SIZE, io)
     let rewrite: bool = env::get(REWRITE_ENV, io) == "1"
     var r = Reader.new(path, text, rewrite)
     for let d = r->next() {
-        // Go's runner names the directive a handler panicked in; a Kova panic can't be
-        // caught, so each directive is announced on stderr, which `kova test` shows only
-        // for a failed test: the last line is the directive that failed.
         stderr::print("${d.pos}: ${d.full_cmd()}\n", io)
         r->run_directive(d, mut h)
     }
@@ -90,12 +89,12 @@ pub fn run_test(path: String, h: mut Handler, io: std::Io) !std::IoError {
     }
 }
 
-// Runs scenario text held in a string; as `run_test`, without rewriting.
+// As `run_test` on scenario text, never rewriting and printing nothing; positions read
+// `<string>:<line>`.
 pub fn run_test_from_string(input: String, h: mut Handler) {
     run_test_internal("<string>", input, mut h, false)
 }
 
-// The rewritten file text in rewrite mode, else "".
 fn run_test_internal(source_name: String, text: String, h: mut Handler, rewrite: bool) String {
     var r = Reader.new(source_name, text, rewrite)
     for let d = r->next() {
@@ -104,13 +103,11 @@ fn run_test_internal(source_name: String, text: String, h: mut Handler, rewrite:
     return (own r).rewritten()
 }
 
-// The rewritten file text in rewrite mode, else "".
 fn (r: own Reader).rewritten() String {
     if !r.record {
         return ""
     }
     var data: String = own r.out
-    // Remove any trailing blank line.
     if data.len() > 2 && data.ends_with("\n\n") {
         data->keep_first(data.len() - 1)
     }
@@ -159,7 +156,6 @@ fn (d: TestData).mismatch_report(actual: String) String {
     return out
 }
 
-// Whether a line of `s` (ended by a newline) is empty or only spaces and tabs.
 fn has_blank_line(s: String) bool {
     var blank = true
     for b in s.bytes() {
@@ -188,8 +184,8 @@ fn indent_lines(s: String) String {
     return out
 }
 
-// The names of the scenario files in `dir`, sorted, skipping editor temporary files
-// (`.x`, `x~`, `#x#`).
+// The names in `dir`, sorted, skipping hidden and editor temporary files (`.x`, `x~`, `#x#`);
+// empty when `dir` is missing.
 pub fn files(dir: String, io: std::Io) List<String>!std::IoError {
     var names = List<String>.new()
     let entries: List<fs::DirEntry> = try fs::readdir(dir, io) ?? List<fs::DirEntry>.new()
@@ -206,7 +202,7 @@ pub fn files(dir: String, io: std::Io) List<String>!std::IoError {
     return names
 }
 
-// The command and its arguments as written: `cmd key=val key=(a, b)`.
+// The directive line, normalized: `cmd key=val key=(a, b)`.
 pub fn (d: TestData).full_cmd() String {
     var out: String = d.cmd.clone()
     for arg in d.cmd_args {
@@ -215,7 +211,7 @@ pub fn (d: TestData).full_cmd() String {
     return out
 }
 
-// The directive and its input, one line each.
+// `full_cmd()`, then `input` if any, each ending in a newline.
 pub fn (d: TestData).format(out: mut String) {
     out->append(d.full_cmd())
     out->append("\n")
@@ -238,8 +234,8 @@ pub fn (d: TestData).arg(key: String) ?CmdArg in d {
     return null
 }
 
-// The single value of argument `key`; panics when it is missing or has another number of
-// values. Go's `d.ScanArgs(t, key, &v)` with a scalar `v`.
+// The value of argument `key`, trimmed; panics, naming `pos`, unless `key` is there with
+// exactly one value.
 pub fn (d: TestData).scan_string(key: String) String in d {
     return d.single_arg(key).scan_string(0)
 }
@@ -256,6 +252,7 @@ pub fn (d: TestData).scan_i64(key: String) i64 {
     return d.single_arg(key).scan_i64(0)
 }
 
+// `scan_string(key)` parsed as `CmdArg.scan_bool` does.
 pub fn (d: TestData).scan_bool(key: String) bool {
     return d.single_arg(key).scan_bool(0)
 }
@@ -271,7 +268,6 @@ fn (d: TestData).single_arg(key: String) CmdArg in d {
     return a
 }
 
-// `key`, `key=val` or `key=(val1, val2)`.
 pub fn (a: CmdArg).format(out: mut String) {
     match a.vals.len() {
         0 => out->append(a.key)
@@ -280,7 +276,7 @@ pub fn (a: CmdArg).format(out: mut String) {
     }
 }
 
-// Value `i`, trimmed; panics when there is none. Go's `arg.Scan(t, i, &s)` with a string.
+// Value `i`, trimmed; panics when there is none.
 pub fn (a: CmdArg).scan_string(i: usize) String in a {
     return a.val(i)
 }
@@ -309,7 +305,8 @@ pub fn (a: CmdArg).scan_i64(i: usize) i64 {
     return v
 }
 
-// Go's strconv.ParseBool: 1, t, T, TRUE, true, True; 0, f, F, FALSE, false, False.
+// Accepts `1`, `t`, `T`, `TRUE`, `true`, `True` and `0`, `f`, `F`, `FALSE`, `false`, `False`;
+// panics on anything else.
 pub fn (a: CmdArg).scan_bool(i: usize) bool {
     let s: String = a.val(i)
     match s {

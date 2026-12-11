@@ -27,6 +27,8 @@ datadriven (`github.com/cockroachdb/datadriven`):
 
 - `datadriven.Walk(t, "testdata", …)` → one test per file (`TestDataDriven/<file>`) plus one checking that `datadriven::files("testdata", io)` is that list.
 - `RunTest(t, path, func(t, d) string)` → `datadriven::run_test(path, mut h, io)`, `h` implementing `datadriven::Handler`; a mismatch panics with a diff.
+- Go's unbounded read of the scenario file → `read_all` with a 16 MiB limit (`MAX_FILE_SIZE`; Kova's `read_all` takes one): a larger file fails with `TooLarge`.
+- go-difflib's unified diff (mismatch reports of more than five expected lines) → `datadriven::unified_diff`, a longest-common-subsequence line diff in the same format; its hunks can differ where difflib's matcher pairs other lines.
 - Its log of the directive a handler panicked or failed in (`recover`) → each directive's `file:line: command` on stderr before it runs; `kova test` shows a failed test's stderr, so the last line names the directive.
 - `-rewrite` flag → `DATADRIVEN_REWRITE=1` in the environment (`kova test` passes no flags to tests).
 - `arg.Scan(t, i, &v)` → `arg.scan_u64(i)`, `scan_usize`, `scan_i64`, `scan_bool`, `scan_string`; `d.ScanArgs(t, key, &v)` → `d.scan_u64(key)` and the same set; `d.Arg(key)` → `d.arg(key) ?CmdArg`.
@@ -202,4 +204,4 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 | raft | 4161 | 4730 | 8420 | 9732 |
 | rafttest | 1304 | 1291 | 0 | 129 |
 | total | 8257 | 8472 | 9713 | 11611 |
-| datadriven (cockroachdb/datadriven, not upstream) | – | 619 | – | 150 |
+| datadriven (cockroachdb/datadriven, not upstream) | – | 588 | – | 147 |

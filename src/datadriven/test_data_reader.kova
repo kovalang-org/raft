@@ -14,12 +14,9 @@
 //
 // Ported to Kova from cockroachdb/datadriven test_data_reader.go and line_scanner.go; modified.
 
-// Reads a scenario file directive by directive, and in rewrite mode copies everything but
-// the expected output to `out`, for the runner to fill in.
 struct Reader {
     source_name: String,
     lines: List<String>,
-    // Lines scanned so far; the last one scanned is line number `scanned` (1-based).
     scanned: usize,
     record: bool,
     out: String,
@@ -53,20 +50,14 @@ fn (r: mut Reader)->emit(s: String) {
     }
 }
 
-// The next directive, or null at the end of the file. Panics on a line that doesn't parse.
 fn (r: mut Reader)->next() ?TestData {
     for let raw = r->scan() {
         r->emit(raw)
-        // The position of the directive's first line, for messages.
         let pos: String = "${r.source_name}:${r.scanned}"
         var line: String = raw.trim().clone()
         if line.starts_with("#") {
-            // Skip comment lines.
             continue
         }
-        // Support wrapping directive lines using \, for example:
-        //   build-scalar \
-        //   vars(int)
         for line.ends_with("\\") {
             let next_line: ?String = r->scan()
             if next_line == null {
@@ -80,7 +71,6 @@ fn (r: mut Reader)->next() ?TestData {
             panic("${pos}: ${parsed.error}")
         }
         if parsed.cmd.len() == 0 {
-            // Nothing to do here.
             continue
         }
         if parsed.cmd == "subtest" {
@@ -115,20 +105,15 @@ fn (r: mut Reader)->next() ?TestData {
     return null
 }
 
-// Reads the expected output after a `----` line: up to the first blank line, or, when it
-// starts with a second `----`, up to the next pair of `----` lines (output with blank lines).
 fn (r: mut Reader)->read_expected() String {
     var buf = ""
     var line: String = r->scan() ?? ""
     if line == "----" {
-        // Look for two successive lines of "----" before terminating.
         for let l = r->scan() {
             if l == "----" {
                 let l2: ?String = r->scan()
                 if l2 != null {
                     if l2 == "----" {
-                        // Read the following blank line (if we don't do this, we will emit
-                        // an extra blank line when rewriting).
                         let after: ?String = r->scan()
                         if after != null && after != "" {
                             let at: String = "${r.source_name}:${r.scanned}"
@@ -144,7 +129,6 @@ fn (r: mut Reader)->read_expected() String {
         }
         return buf
     }
-    // Terminate on first blank line.
     for line.trim().len() > 0 {
         buf->append("${line}\n")
         let next_line: ?String = r->scan()
