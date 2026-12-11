@@ -132,6 +132,7 @@ raft (root):
 - `Step(m *pb.Message)` → `step(m: raftpb::Message)`, reading `m`; where Go changes it (stepLeader blanking a refused conf change, stepFollower setting `To` to forward) → a copy.
 - `pr := r.trk.Progress[id]` kept across calls that send or change the node → fetched again after them (a writable view into the tracker blocks other calls on the node); `maybeSendSnapshot(to, pr)` → `maybe_send_snapshot(to)`; stepLeader's `MsgAppResp` case → `handle_append_response(m)`, which returns where Go's nested `if`s end.
 - Messages kept by the node (`pendingReadIndexMessages`, read-only requests) → copies of the stepped message.
+- stepLeader's inline decoding of a conf-change entry → `decode_conf_change(e) ?ConfChangeI` (null: a normal entry); the messages the node steps to itself (`&pb.Message{From: r.id, Type: pb.MsgHup}`, …) → `r.local_msg(t)`.
 - `hasLeader` (called only by node.go) → none. `confChangeToMsg` (node.go, not ported otherwise) → `conf_change_to_msg(c)` in `node.kova`, without the error (see `marshal_conf_change`).
 - restore's `%v` / `%+v` of a `ConfState` (in a warning and a panic, never in a scenario) → `describe_conf_state(cs)`.
 - `readOnly` (by pointer) → `ReadOnly`, a field of the node; `readIndexRequest` pointers → values moved out of `unconfirmed_reads` by `maybe_advance`; `heartbeatCtx`'s nil → null; `AckedIndex` → `acked_index` (`implements quorum::AckedIndexer`).
