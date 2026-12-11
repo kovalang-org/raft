@@ -1347,6 +1347,55 @@ test "TestDuelingPreCandidates" {
     nt.check_duel(tests)
 }
 
+test "TestCandidateConcede" {
+    var tt: Network = new_network(List<?StateMachine>.from([null, null, null]))
+    tt->isolate(1)
+
+    tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
+    tt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
+
+    // heal the partition
+    tt->recover()
+    // send heartbeat; reset wait
+    tt->send([new_message(3, 3, raftpb::MessageType.MsgBeat)])
+
+    let data = "force follower"
+    // send a proposal to 3 to flush out a MsgApp to 1
+    tt->send([new_prop(3, 3, data)])
+    // send heartbeat; flush out commit
+    tt->send([new_message(3, 3, raftpb::MessageType.MsgBeat)])
+
+    let a: Raft<MemoryStorage> = tt.raft(1)
+    testing::expect_eq(a.state, StateType.Follower)
+    testing::expect_eq(a.term, 1)
+
+    let want_log: String = new_log(
+        storage_of([
+            raftpb::Entry{ .. },
+            raftpb::Entry{ term: 1, index: 1, data: null, .. },
+            raftpb::Entry{ term: 1, index: 2, data: List<u8>.from(data), .. },
+        ]),
+    ).ltoa()
+    tt.check_logs(want_log, "")
+}
+
+// Checks that every raft node of the network has the log `want` (an
+// `ltoa`); black holes have none.
+fn (nt: Network).check_logs(want: String, ctx: String) {
+    for e in nt.peers.entries() {
+        let p: StateMachine = e.value
+        match p {
+            StateMachine.Node => {
+                let diff: String = diffu(want, p.r.raft_log.ltoa())
+                if diff != "" {
+                    panic("${ctx}#${e.key}: ${diff}")
+                }
+            }
+            StateMachine.BlackHole => {}
+        }
+    }
+}
+
 test "TestSingleNodeCandidate" {
     var tt: Network = new_network(List<?StateMachine>.from([null]))
     tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
@@ -1359,6 +1408,113 @@ test "TestSingleNodePreCandidate" {
     tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
     testing::expect_eq(tt.raft(1).state, StateType.Leader)
+}
+
+test "TestOldMessages" {
+    var tt: Network = new_network(List<?StateMachine>.from([null, null, null]))
+    // make 0 leader @ term 3
+    tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
+    tt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
+    tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
+    // pretend we're an old leader trying to make progress; this entry is expected to be ignored.
+    var app: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgApp)
+    app.term = 2
+    app.entries = from_index(3).terms([2])
+    tt->send([app])
+    // commit a new entry
+    tt->send([new_prop(1, 1, "somedata")])
+
+    var ents: List<raftpb::Entry> = from_index(0).terms([0, 1, 2, 3, 3])
+    ents[4].data = List<u8>.from("somedata")
+    let base: String = new_log(storage_of(ents)).ltoa()
+    tt.check_logs(base, "")
+}
+
+// TestOldMessagesReply - optimization - reply with new term.
+
+struct ProposalCase {
+    network: Network,
+    success: bool,
+}
+
+fn proposal_case(peers: own List<?StateMachine>, success: bool) ProposalCase {
+    return ProposalCase{ network: new_network(own peers), success: success }
+}
+
+test "TestProposal" {
+    var tests = List<ProposalCase>.new()
+    tests->push(proposal_case(List<?StateMachine>.from([null, null, null]), true))
+    tests->push(proposal_case(List<?StateMachine>.from([null, null, StateMachine.BlackHole]), true))
+    tests->push(
+        proposal_case(
+            List<?StateMachine>.from([null, StateMachine.BlackHole, StateMachine.BlackHole]),
+            false,
+        ),
+    )
+    tests->push(
+        proposal_case(
+            List<?StateMachine>.from([null, StateMachine.BlackHole, StateMachine.BlackHole, null]),
+            false,
+        ),
+    )
+    tests->push(
+        proposal_case(
+            List<?StateMachine>.from([
+                null,
+                StateMachine.BlackHole,
+                StateMachine.BlackHole,
+                null,
+                null,
+            ]),
+            true,
+        ),
+    )
+
+    for j, tt in mut tests {
+        let data = "somedata"
+
+        // promote 1 to become leader
+        tt.network->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
+        tt.network->send([new_prop(1, 1, data)])
+
+        var want_log: RaftLog<MemoryStorage> = new_log(MemoryStorage.new())
+        if tt.success {
+            want_log = new_log(
+                storage_of([
+                    raftpb::Entry{ .. },
+                    raftpb::Entry{ term: 1, index: 1, data: null, .. },
+                    raftpb::Entry{ term: 1, index: 2, data: List<u8>.from(data), .. },
+                ]),
+            )
+        }
+        tt.network.check_logs(want_log.ltoa(), "#${j}, peer ")
+        testing::expect_eq(tt.network.raft(1).term, 1)
+    }
+}
+
+test "TestProposalByProxy" {
+    let data = "somedata"
+    var tests = List<Network>.new()
+    tests->push(new_network(List<?StateMachine>.from([null, null, null])))
+    tests->push(new_network(List<?StateMachine>.from([null, null, StateMachine.BlackHole])))
+
+    for j, tt in mut tests {
+        // promote 0 the leader
+        tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
+
+        // propose via follower
+        tt->send([new_prop(2, 2, "somedata")])
+
+        let want_log: RaftLog<MemoryStorage> = new_log(
+            storage_of([
+                raftpb::Entry{ .. },
+                raftpb::Entry{ term: 1, index: 1, data: null, .. },
+                raftpb::Entry{ term: 1, index: 2, data: List<u8>.from(data), .. },
+            ]),
+        )
+        tt.check_logs(want_log.ltoa(), "#${j}.")
+        testing::expect_eq(tt.raft(1).term, 1)
+    }
 }
 
 struct CommitCase {
@@ -1962,6 +2118,87 @@ fn test_recv_msg_vote(msg_type: raftpb::MessageType) {
     }
 }
 
+struct StateTransitionCase {
+    from: StateType,
+    to: StateType,
+    wallow: bool,
+    wterm: u64,
+    wlead: u64,
+}
+
+fn state_transition_cases() [16]StateTransitionCase {
+    return [
+        StateTransitionCase.of(StateType.Follower, StateType.Follower, true, 1, NONE),
+        StateTransitionCase.of(StateType.Follower, StateType.PreCandidate, true, 0, NONE),
+        StateTransitionCase.of(StateType.Follower, StateType.Candidate, true, 1, NONE),
+        StateTransitionCase.of(StateType.Follower, StateType.Leader, false, 0, NONE),
+        StateTransitionCase.of(StateType.PreCandidate, StateType.Follower, true, 0, NONE),
+        StateTransitionCase.of(StateType.PreCandidate, StateType.PreCandidate, true, 0, NONE),
+        StateTransitionCase.of(StateType.PreCandidate, StateType.Candidate, true, 1, NONE),
+        StateTransitionCase.of(StateType.PreCandidate, StateType.Leader, true, 0, 1),
+        StateTransitionCase.of(StateType.Candidate, StateType.Follower, true, 0, NONE),
+        StateTransitionCase.of(StateType.Candidate, StateType.PreCandidate, true, 0, NONE),
+        StateTransitionCase.of(StateType.Candidate, StateType.Candidate, true, 1, NONE),
+        StateTransitionCase.of(StateType.Candidate, StateType.Leader, true, 0, 1),
+        StateTransitionCase.of(StateType.Leader, StateType.Follower, true, 1, NONE),
+        StateTransitionCase.of(StateType.Leader, StateType.PreCandidate, false, 0, NONE),
+        StateTransitionCase.of(StateType.Leader, StateType.Candidate, false, 1, NONE),
+        StateTransitionCase.of(StateType.Leader, StateType.Leader, true, 0, 1),
+    ]
+}
+
+fn StateTransitionCase.of(
+    from: StateType,
+    to: StateType,
+    wallow: bool,
+    wterm: u64,
+    wlead: u64,
+) StateTransitionCase {
+    return StateTransitionCase{ from: from, to: to, wallow: wallow, wterm: wterm, wlead: wlead }
+}
+
+// Cases 3, 13 and 14 panic: TestStateTransition/3, /13, /14 below.
+test "TestStateTransition" {
+    for i, tt in state_transition_cases() {
+        if tt.wallow {
+            check_state_transition(i, tt)
+        }
+    }
+}
+
+fn check_state_transition(i: usize, tt: StateTransitionCase) {
+    var sm: Raft<MemoryStorage> = new_test_raft(
+        1,
+        10,
+        1,
+        new_test_memory_storage([with_peers([1])]),
+    )
+    sm.state = tt.from
+
+    match tt.to {
+        StateType.Follower => sm->become_follower(tt.wterm, tt.wlead)
+        StateType.PreCandidate => sm->become_pre_candidate()
+        StateType.Candidate => sm->become_candidate()
+        StateType.Leader => sm->become_leader()
+    }
+
+    if sm.term != tt.wterm || sm.lead != tt.wlead {
+        panic("#${i}: term ${sm.term} lead ${sm.lead}, want ${tt.wterm} ${tt.wlead}")
+    }
+}
+
+test "TestStateTransition/3" panics "invalid transition [follower -> leader]" {
+    check_state_transition(3, state_transition_cases()[3])
+}
+
+test "TestStateTransition/13" panics "invalid transition [leader -> pre-candidate]" {
+    check_state_transition(13, state_transition_cases()[13])
+}
+
+test "TestStateTransition/14" panics "invalid transition [leader -> candidate]" {
+    check_state_transition(14, state_transition_cases()[14])
+}
+
 struct StepdownCase {
     state: StateType,
     wstate: StateType,
@@ -2146,6 +2383,78 @@ test "TestLeaderElectionWithCheckQuorum" {
 
     testing::expect_eq(nt.raft(1).state, StateType.Follower)
     testing::expect_eq(nt.raft(3).state, StateType.Leader)
+}
+
+// TestFreeStuckCandidateWithCheckQuorum ensures that a candidate with a higher term
+// can disrupt the leader even if the leader still "officially" holds the lease, The
+// leader is expected to step down and adopt the candidate's term
+test "TestFreeStuckCandidateWithCheckQuorum" {
+    var nt: Network = check_quorum_network()
+    let b: mut Raft<MemoryStorage> = mut nt->raft_mut(2)
+    b->set_randomized_election_timeout(b.election_timeout + 1)
+
+    b->tick_election_timeout()
+    nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
+
+    nt->isolate(1)
+    nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
+
+    testing::expect_eq(nt.raft(2).state, StateType.Follower)
+    testing::expect_eq(nt.raft(3).state, StateType.Candidate)
+    testing::expect_eq(nt.raft(3).term, nt.raft(2).term + 1)
+
+    // Vote again for safety
+    nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
+
+    testing::expect_eq(nt.raft(2).state, StateType.Follower)
+    testing::expect_eq(nt.raft(3).state, StateType.Candidate)
+    testing::expect_eq(nt.raft(3).term, nt.raft(2).term + 2)
+
+    nt->recover()
+    var hb: raftpb::Message = new_message(1, 3, raftpb::MessageType.MsgHeartbeat)
+    hb.term = nt.raft(1).term
+    nt->send([hb])
+
+    // Disrupt the leader so that the stuck peer is freed
+    testing::expect_eq(nt.raft(1).state, StateType.Follower)
+    testing::expect_eq(nt.raft(3).term, nt.raft(1).term)
+
+    // Vote again, should become leader this time
+    nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
+
+    testing::expect_eq(nt.raft(3).state, StateType.Leader)
+}
+
+test "TestNonPromotableVoterWithCheckQuorum" {
+    var a: Raft<MemoryStorage> = new_test_raft(
+        1,
+        10,
+        1,
+        new_test_memory_storage([with_peers([1, 2])]),
+    )
+    var b: Raft<MemoryStorage> = new_test_raft(2, 10, 1, new_test_memory_storage([with_peers([1])]))
+
+    a.check_quorum = true
+    b.check_quorum = true
+
+    var peers = List<?StateMachine>.new()
+    peers->push(StateMachine.Node{ r: own a })
+    peers->push(StateMachine.Node{ r: own b })
+    var nt: Network = new_network(own peers)
+    let b2: mut Raft<MemoryStorage> = mut nt->raft_mut(2)
+    b2->set_randomized_election_timeout(b2.election_timeout + 1)
+    // Need to remove 2 again to make it a non-promotable node since newNetwork overwritten some internal states
+    let rm2 = raftpb::ConfChange{ type: raftpb::ConfChangeType.RemoveNode, node_id: 2, .. }
+    b2->apply_conf_change(rm2.as_v2())
+
+    testing::expect(!b2.promotable())
+
+    b2->tick_election_timeout()
+    nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
+
+    testing::expect_eq(nt.raft(1).state, StateType.Leader)
+    testing::expect_eq(nt.raft(2).state, StateType.Follower)
+    testing::expect_eq(nt.raft(2).lead, 1)
 }
 
 test "TestCandidateResetTermMsgHeartbeat" {

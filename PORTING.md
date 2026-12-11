@@ -135,6 +135,8 @@ raft (root):
 - Test `stateMachine` interface (`*raft`, `*blackHole`) → `enum StateMachine { Node{ r }, BlackHole }`; `newNetwork(nil, nopStepper, a)` → `new_network(own List<?StateMachine>)` (null: a new node); `nt.peers[id].(*raft)` → `nt.raft(id)`, `nt->raft_mut(id)`; `nt.storage[id]` → that node's own storage. A node the test also keeps (Go shares the pointer) is moved into the network and reached through it.
 - Test `configFunc func(*Config)` → `?fn(mut Config<MemoryStorage>)`; `msgHook` → `?fn(raftpb::Message) bool` (a stored function is a named one); `withPeers(…)`, `withLearners(…)` (closures) → `with_peers([…])` values of `TestMemoryStorageOption`; the network's `rand.Float64()` → its own `PredictableGenerator`; `nt.t = t` (logs each message) → none.
 - Test `nextEnts(r, s)` → `next_ents(mut r)` (`s` is `r`'s storage); `fakeStep`, which sets a captured flag → `fake_step`, which panics (a stored function captures nothing). `TestLeaderTransferAfterSnapshot`'s `msgHook`, which keeps the message it drops → `drop_app_resp_from_3`, and the test builds that message again.
+- Test `diffu(a, b)` (`diff -u` on two temp files) → the same name over `datadriven::unified_diff`, no process or file; `ltoa(l)` → `l.ltoa()`, each entry in Kova's literal form (`${e:?}`) where Go prints protobuf text: both show which optional fields are set. The `for i, p := range tt.peers { … diffu(base, ltoa(sm.raftLog)) … }` loops → `nt.check_logs(base, ctx)`.
+- `TestStateTransition`'s `recover` → its panicking cases as `panics` tests `TestStateTransition/3`, `/13`, `/14`. `TestProposal`'s `recover` → none: no case panics any more (a candidate drops a proposal with `ErrProposalDropped`, which the test network ignores).
 
 rafttest:
 

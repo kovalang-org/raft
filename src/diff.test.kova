@@ -1,0 +1,43 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft diff_test.go; modified.
+
+import raft::datadriven
+
+// diffu returns a unified diff of a and b, empty when they are equal.
+fn diffu(a: String, b: String) String {
+    if a == b {
+        return ""
+    }
+    var al = List<String>.new()
+    for line in a.lines() {
+        al->push(line.clone())
+    }
+    var bl = List<String>.new()
+    for line in b.lines() {
+        bl->push(line.clone())
+    }
+    return datadriven::unified_diff(al, bl, 3)
+}
+
+fn (l: RaftLog<S>).ltoa() String {
+    var s = "lastIndex: ${l.last_index()}\n"
+    s->append("applied:  ${l.applied}\n")
+    s->append("applying:  ${l.applying}\n")
+    for i, e in l.all_entries() {
+        s->append("#${i}: ${e:?}\n")
+    }
+    return s
+}
