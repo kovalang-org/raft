@@ -5,10 +5,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 status=0
 while read -r from to; do
-  if [ ! -d "$to" ]; then
-    echo "not ported yet: $to ($from)"
-    continue
-  fi
   diff -r "$from" "$to" || status=1
 done <<'PAIRS'
 upstream/etcd-raft/testdata src/rafttest/testdata

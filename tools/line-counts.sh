@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 up=upstream/etcd-raft
-not_ported='^(node\.go|node_bench_test\.go|node_util_test\.go|example_test\.go|rafttest/node\.go|rafttest/node_test\.go|rafttest/node_bench_test\.go|rafttest/network\.go|rafttest/network_test\.go|quorum/bench_test\.go)$'
+not_ported='^(node\.go|doc\.go|state_trace\.go|raftpb/raft_test\.go|node_bench_test\.go|node_util_test\.go|example_test\.go|rafttest/node\.go|rafttest/node_test\.go|rafttest/node_bench_test\.go|rafttest/network\.go|rafttest/network_test\.go|quorum/bench_test\.go)$'
 
 go_lines() { # dir, tests(0|1)
   (cd "$up" && ls "$1"/*.go 2>/dev/null) | sed 's|^\./||' | grep -Ev "$not_ported" |
@@ -24,8 +24,12 @@ kova_lines() { # dir, tests(0|1)
 
 echo "| Package | Go | Kova | Go tests | Kova tests |"
 echo "|---|---:|---:|---:|---:|"
-for pkg in . raftpb quorum tracker confchange rafttest; do
+t=(0 0 0 0)
+for pkg in quorum raftpb tracker confchange . rafttest; do # PORTING.md's section order
   if [ "$pkg" = . ]; then name=raft; src=src; else name=$pkg; src=src/$pkg; fi
-  echo "| $name | $(go_lines "$pkg" 0) | $(kova_lines "$src" 0) | $(go_lines "$pkg" 1) | $(kova_lines "$src" 1) |"
+  row=("$(go_lines "$pkg" 0)" "$(kova_lines "$src" 0)" "$(go_lines "$pkg" 1)" "$(kova_lines "$src" 1)")
+  for i in 0 1 2 3; do t[i]=$((t[i] + row[i])); done
+  echo "| $name | ${row[0]} | ${row[1]} | ${row[2]} | ${row[3]} |"
 done
+echo "| total | ${t[0]} | ${t[1]} | ${t[2]} | ${t[3]} |"
 echo "| datadriven (cockroachdb/datadriven, not upstream) | – | $(kova_lines src/datadriven 0) | – | $(kova_lines src/datadriven 1) |"

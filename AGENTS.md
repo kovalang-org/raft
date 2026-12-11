@@ -24,6 +24,7 @@ Do not read Kova's compiler repository, its design documents, or any other Kova 
 - One module: `tools/kova test src/quorum`. One file: `tools/kova test src/quorum/majority.test.kova`. One test: `tools/kova test src/quorum --name='TestDescribe'` (exact name).
 - Test names are upstream's: `test "TestDescribe"` for `func TestDescribe`; table cases and `t.Run` subtests loop inside it.
 - Scenario files: copied byte for byte into the module's `testdata/` (root's into `src/rafttest/testdata/`: a root test can't import `rafttest`, import cycle); `tools/check-testdata.sh` diffs them with upstream. One test per file, named as Go's subtest (`TestDataDriven/majority_commit`), plus a test that the list matches the directory: see `src/quorum/datadriven.test.kova`. A handler implements `datadriven::Handler`; `datadriven::run_test` panics at the first mismatch with a diff; a failed test's stderr ends with the directive it failed in. `DATADRIVEN_REWRITE=1 tools/kova test …` writes the files back with the actual output (then `git diff`).
+- Completeness: `tools/inventory.sh` checks every upstream test, benchmark, example and source file is ported (same name, or named in a Kova file's `Ported to Kova from` line) or listed in `PORTING.md`; `tools/line-counts.sh` prints `PORTING.md`'s line-count table.
 - Commits: Conventional Commits (`feat(quorum): …`, `test(confchange): …`, `fix: …`), the why in the body.
 
 ## Porting rules
@@ -37,4 +38,4 @@ Do not read Kova's compiler repository, its design documents, or any other Kova 
 
 ## Kova findings
 
-When Kova itself gets in your way, record it as a finding, where your task brief says: a compiler crash or abort; an internal error or a "not supported yet" message (exit status 125); a suggested fix that is wrong or doesn't compile; an error that didn't tell you what to do; a doc you looked for and didn't find (what you searched for); a std function you reached for and that is missing; anything that took more than a few tries; and anything that felt wrong, tedious or surprising even though it worked. Then go on: write it another way if you can, else move to the next piece. Don't edit Kova or its std.
+When Kova itself gets in your way, record it as a finding: a compiler crash or abort; an internal error or a "not supported yet" message (exit status 125); a suggested fix that is wrong or doesn't compile; an error that didn't tell you what to do; a doc you looked for and didn't find (what you searched for); a std function you reached for and that is missing; anything that took more than a few tries; and anything that felt wrong, tedious or surprising even though it worked. Then go on: write it another way if you can, else move to the next piece. Don't edit Kova or its std.
