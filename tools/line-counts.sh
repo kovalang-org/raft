@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 up=upstream/etcd-raft
-not_ported='^(node\.go|node_test\.go|node_bench_test\.go|node_util_test\.go|rafttest/node\.go|rafttest/node_test\.go|rafttest/node_bench_test\.go|rafttest/network\.go|rafttest/network_test\.go|quorum/bench_test\.go)$'
+not_ported='^(node\.go|node_bench_test\.go|node_util_test\.go|example_test\.go|rafttest/node\.go|rafttest/node_test\.go|rafttest/node_bench_test\.go|rafttest/network\.go|rafttest/network_test\.go|quorum/bench_test\.go)$'
 
 go_lines() { # dir, tests(0|1)
   (cd "$up" && ls "$1"/*.go 2>/dev/null) | sed 's|^\./||' | grep -Ev "$not_ported" |

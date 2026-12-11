@@ -151,12 +151,21 @@ raft (root):
 - Test-only `SetRandomizedElectionTimeout(rn, v)` (raft_test.go, used by the interaction tests) → `rn->set_randomized_election_timeout(v)`, public: rafttest is another module and can't see the root's tests.
 - `Bootstrap(peers) error` → `bootstrap(peers: []Peer) !BootstrapError`, `.NoPeers`, `.NonemptyStorage`, `.Storage{ err }`, formatting as Go's text; `proto.Marshal`'s error → none. Upstream has no test of its own; `bootstrap.test.kova` checks the Readys node_test's `TestNodeStart` expects from it.
 - Test `TestRawNodeStep`'s loop over `pb.MessageType_name` → over `MessageType.from_number(i)`; `TestRawNodeReadIndex`'s `appendStep`, which appends to a captured slice → `append_step`, which pushes onto the node's own `msgs` (a stored function captures nothing).
+- `rawNodeAdapter` (rawnode_test.go's compile-time check that RawNode has most of Node's methods) → none: no Node.
+- node_test.go's cases that test raft or RawNode rather than the goroutine wrapper → `node.test.kova`, names kept, a RawNode the test drives (`ready()`/`advance()`, `step` for the async threads' responses) in place of the Node and its channels; `TestNodeProposeWaitDropped`'s wait for the dropped proposal → the error `propose` returns. The rest: "Not ported".
+- Test `ignoreSizeHintMemStorage` (embeds `*MemoryStorage`, overrides `Entries`) → `IgnoreSizeHintMemStorage{ ms }` implementing `Storage`, the other methods delegating to `ms`.
+- `TestAppendPagination`'s `msgHook`, which sets a captured `seenFullMessage` → `nt->send_paginated(msgs, max)`, the network's send loop checking each `MsgApp` and returning whether one was over half the limit (a stored function captures nothing).
+- `TestNodePropose`'s and `TestNodeProposeConfig`'s `appendStep`, set before the leader's last `Advance` and skipping the `MsgAppResp` it steps → `append_step`, set after it. `TestNodeProposeWaitDropped`'s `dropStep`, matching `m.String()` → matching the proposal's entry data; `TestIsHardStateEqual`'s `nil` → `HardState{ .. }` (`is_hard_state_equal` takes values); `t.Log(DescribeReady(…))` → none.
 
 rafttest:
 
 ## Not ported
 
-- `node.go`, `rafttest/node.go`, `rafttest/network.go` and their tests (`node_test.go`, `node_util_test.go`, `rafttest/node_test.go`, `rafttest/network_test.go`): the goroutine wrapper; the API is `RawNode`, as in raft-rs. `node.go`'s types the rest uses (`SoftState`, `Ready`, `Peer`, `SnapshotStatus`, `IsEmptyHardState`, `IsEmptySnap`) are in `src/node.kova`.
+- `node.go`, `rafttest/node.go`, `rafttest/network.go`: the goroutine wrapper and its test network; the API is `RawNode`, as in raft-rs. `node.go`'s types the rest uses (`SoftState`, `Ready`, `Peer`, `SnapshotStatus`, `IsEmptyHardState`, `IsEmptySnap`) are in `src/node.kova`.
+- `node_test.go`'s Node-only cases: `TestNodeStep`, `TestNodeStepUnblock`, `TestBlockProposal`, `TestNodeStop` (channels, contexts, `Stop`), `TestNodeAdvance` (Node holds the next Ready until `Advance`; RawNode has no such check, as upstream's comment above `TestRawNodeStatus` says); and those a RawNode test already checks: `TestNodeStart` (`bootstrap.test.kova`), `TestNodeRestart`, `TestNodeRestartFromSnapshot`, `TestNodeProposeAddDuplicateNode` (their `TestRawNode…` twins).
+- `node_util_test.go`: the Node test harness (a Logger over `testing.T`, `newNodeTestHarness`).
+- `rafttest/node_test.go`, `rafttest/network_test.go`: tests of rafttest's Node network.
+- `example_test.go`: `ExampleNode`, Node's Ready-channel loop (compiled, never run: no `Output:`).
 - Go benchmarks: `node_bench_test.go`, `quorum/bench_test.go`, `rafttest/node_bench_test.go`, the `Benchmark*` functions in other test files.
 - The TLA+ spec (`tla/`) and its tracer (`state_trace.go`, built `with_tla`).
 - datadriven: `subtest` directives (a clear panic), `Retry`, `MaybeScanArgs`, `ClearResults`, verbose logging: upstream's raft doesn't use them.
@@ -165,11 +174,11 @@ rafttest:
 
 ## Line counts
 
-Non-blank lines without the licence header (Go from each file's `package` line, Kova after its `Ported to Kova` line), files not ported left out. `tools/line-counts.sh` prints this table.
+Non-blank lines without the licence header (Go from each file's `package` line, Kova after its `Ported to Kova` line), files not ported left out (`node_test.go`, ported in part, counted whole). `tools/line-counts.sh` prints this table.
 
 | Package | Go | Kova | Go tests | Kova tests |
 |---|---:|---:|---:|---:|
-| raft | 4442 | 4730 | 7517 | 8984 |
+| raft | 4442 | 4730 | 8420 | 9732 |
 | raftpb | 1352 | 1006 | 185 | 516 |
 | quorum | 274 | 270 | 404 | 424 |
 | tracker | 664 | 640 | 396 | 463 |

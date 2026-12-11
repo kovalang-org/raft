@@ -312,6 +312,167 @@ test "TestRawNodeProposeAndConfChange" {
     }
 }
 
+// TestRawNodeJointAutoLeave tests the configuration change auto leave even leader
+// lost leadership.
+test "TestRawNodeJointAutoLeave" {
+    let test_cc = raftpb::ConfChangeV2{
+        transition: raftpb::ConfChangeTransition.JointImplicit,
+        changes: List<raftpb::ConfChangeSingle>.from([
+            single(raftpb::ConfChangeType.AddLearnerNode, 2),
+        ]),
+        ..
+    }
+    let exp_cs: raftpb::ConfState = conf_state([1], [1], [2], [], true)
+    let exp2_cs: raftpb::ConfState = conf_state([1], [], [2], [], false)
+
+    let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
+    var raw_node: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
+
+    if raw_node->campaign().error != null {}
+    var proposed = false
+    var ccdata = List<u8>.new()
+    // Propose the ConfChange, wait until it applies, save the resulting
+    // ConfState.
+    var cs: ?raftpb::ConfState = null
+    for cs == null {
+        let rd: Ready = raw_node->ready()
+        append_to_storage(mut raw_node, rd.entries)
+        for ent in rd.committed_entries {
+            if ent.get_type() == raftpb::EntryType.ConfChangeV2 {
+                let cc: raftpb::ConfChangeV2 = try raftpb::ConfChangeV2.unmarshal(ent.get_data())
+                // Force it step down.
+                let m = raftpb::Message{
+                    type: raftpb::MessageType.MsgHeartbeatResp,
+                    from: 1,
+                    term: raw_node.raft.term + 1,
+                    entries: List<raftpb::Entry>.new(),
+                    responses: List<raftpb::Message>.new(),
+                    ..
+                }
+                if raw_node->step(m).error != null {}
+                cs = raw_node->apply_conf_change(raftpb::ConfChangeI.V2{ cc: cc })
+            }
+        }
+        raw_node->advance()
+        // Once we are the leader, propose a command and a ConfChange.
+        let ss: ?SoftState = rd.soft_state
+        if !proposed && ss != null && ss.lead == raw_node.raft.id {
+            testing::expect_eq(raw_node->propose("somedata").error, null)
+            ccdata = test_cc.marshal()
+            if raw_node->propose_conf_change(raftpb::ConfChangeI.V2{ cc: test_cc }).error != null {}
+            proposed = true
+        }
+    }
+
+    // Check that the last index is exactly the conf change we put in,
+    // down to the bits. Note that this comes from the Storage, which
+    // will not reflect any unstable entries that we'll only be presented
+    // with in the next Ready.
+    let last_index: u64 = try raw_node->storage().last_index()
+
+    let entries: List<raftpb::Entry> = try (
+        raw_node
+        ->storage()
+        .entries(last_index - 1, last_index + 1, NO_LIMIT)
+    )
+    testing::expect_eq(entries.len(), 2)
+    testing::expect_eq(entries[0].get_data().clone(), List<u8>.from("somedata"))
+    testing::expect_eq(entries[1].get_type(), raftpb::EntryType.ConfChangeV2)
+    testing::expect_eq(entries[1].get_data().clone(), ccdata)
+
+    testing::expect_eq(cs, exp_cs)
+
+    testing::expect_eq(raw_node.raft.pending_conf_index, 0)
+
+    // Move the RawNode along. It should not leave joint because it's follower.
+    var rd: Ready = raw_node.ready_without_accept()
+    // Check that the right ConfChange comes out.
+    testing::expect_eq(rd.entries.len(), 0)
+
+    // Make it leader again. It should leave joint automatically after moving apply index.
+    if raw_node->campaign().error != null {}
+    for _ in 0..<3 {
+        rd = raw_node->ready()
+        append_to_storage(mut raw_node, rd.entries)
+        raw_node->advance()
+    }
+    rd = raw_node->ready()
+    append_to_storage(mut raw_node, rd.entries)
+    // Check that the right ConfChange comes out.
+    testing::expect_eq(rd.entries.len(), 1)
+    testing::expect_eq(rd.entries[0].get_type(), raftpb::EntryType.ConfChangeV2)
+    let cc: raftpb::ConfChangeV2 = try raftpb::ConfChangeV2.unmarshal(rd.entries[0].get_data())
+    testing::expect_eq(cc, raftpb::ConfChangeV2.new())
+    // Lie and pretend the ConfChange applied. It won't do so because now
+    // we require the joint quorum and we're only running one node.
+    cs = raw_node->apply_conf_change(raftpb::ConfChangeI.V2{ cc: cc })
+    testing::expect_eq(cs, exp2_cs)
+}
+
+// TestRawNodeProposeAddDuplicateNode ensures that two proposes to add the same node should
+// not affect the later propose to add new node.
+test "TestRawNodeProposeAddDuplicateNode" {
+    let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
+    var raw_node: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
+
+    var rd: Ready = raw_node->ready()
+    append_to_storage(mut raw_node, rd.entries)
+    raw_node->advance()
+
+    if raw_node->campaign().error != null {}
+    for {
+        rd = raw_node->ready()
+        append_to_storage(mut raw_node, rd.entries)
+        let ss: ?SoftState = rd.soft_state
+        if ss != null && ss.lead == raw_node.raft.id {
+            raw_node->advance()
+            break
+        }
+        raw_node->advance()
+    }
+
+    let cc1 = raftpb::ConfChange{ type: raftpb::ConfChangeType.AddNode, node_id: 1, .. }
+    let ccdata1: List<u8> = cc1.marshal()
+    try propose_conf_change_and_apply(mut raw_node, cc1)
+
+    // try to add the same node again
+    try propose_conf_change_and_apply(mut raw_node, cc1)
+
+    // the new node join should be ok
+    let cc2 = raftpb::ConfChange{ type: raftpb::ConfChangeType.AddNode, node_id: 2, .. }
+    let ccdata2: List<u8> = cc2.marshal()
+    try propose_conf_change_and_apply(mut raw_node, cc2)
+
+    let last_index: u64 = try raw_node->storage().last_index()
+
+    // the last three entries should be: ConfChange cc1, cc1, cc2
+    let entries: List<raftpb::Entry> = try (
+        raw_node
+        ->storage()
+        .entries(last_index - 2, last_index + 1, NO_LIMIT)
+    )
+    testing::expect_eq(entries.len(), 3)
+    testing::expect_eq(entries[0].get_data().clone(), ccdata1)
+    testing::expect_eq(entries[2].get_data().clone(), ccdata2)
+}
+
+// TestRawNodeProposeAddDuplicateNode's proposeConfChangeAndApply closure.
+fn propose_conf_change_and_apply(
+    raw_node: mut RawNode<MemoryStorage>,
+    cc: raftpb::ConfChange,
+) !raftpb::UnmarshalError {
+    if raw_node->propose_conf_change(raftpb::ConfChangeI.V1{ cc: cc }).error != null {}
+    let rd: Ready = raw_node->ready()
+    append_to_storage(mut raw_node, rd.entries)
+    for ent in rd.committed_entries {
+        if ent.get_type() == raftpb::EntryType.ConfChange {
+            let applied: raftpb::ConfChange = try raftpb::ConfChange.unmarshal(ent.get_data())
+            raw_node->apply_conf_change(raftpb::ConfChangeI.V1{ cc: applied })
+        }
+    }
+    raw_node->advance()
+}
+
 // Go's appendStep, which records each message raft steps: the stepped message
 // pushed onto the node's own outbox (a stored function captures nothing).
 fn append_step(r: mut Raft<MemoryStorage>, m: raftpb::Message) !StepError {
@@ -510,6 +671,111 @@ test "TestRawNodeStatus" {
     var exp_cfg = tracker::Config.new()
     exp_cfg.voters.incoming = quorum::MajorityConfig{ ids: Set<u64>.from([1]) }
     testing::expect_eq(status.config, exp_cfg)
+}
+
+// TestRawNodeCommitPaginationAfterRestart is the RawNode version of
+// TestNodeCommitPaginationAfterRestart. The bug in question was:
+//   - the node persists the HardState, but crashes before applying the entries
+//   - upon restart, the storage returns the same entries, but `slice` takes a
+//     different code path and removes the last entry.
+//   - Raft does not emit a HardState, but when the app calls Advance(), it bumps
+//     its internal applied index cursor to 10 (when it should be 9)
+//   - the next Ready asks the app to apply index 11 (omitting index 10), losing a
+//     write.
+test "TestRawNodeCommitPaginationAfterRestart" {
+    var cfg: Config<IgnoreSizeHintMemStorage> = commit_pagination_after_restart_config()
+    cfg.storage.ms.ents->push(
+        raftpb::Entry{
+            term: 1,
+            index: 11,
+            type: raftpb::EntryType.Normal,
+            data: List<u8>.from("boom"),
+        },
+    )
+
+    var raw_node = RawNode<IgnoreSizeHintMemStorage>.new(own cfg)
+
+    var highest_applied: u64 = 0
+    for highest_applied != 11 {
+        let rd: Ready = raw_node->ready()
+        let n: usize = rd.committed_entries.len()
+        if n == 0 {
+            panic("stopped applying entries at index ${highest_applied}")
+        }
+        let next: u64 = rd.committed_entries[0].get_index()
+        if highest_applied != 0 && highest_applied + 1 != next {
+            panic("attempting to apply index ${next} after index ${highest_applied}, leaving a gap")
+        }
+
+        highest_applied = rd.committed_entries[n - 1].get_index()
+        raw_node->advance()
+        let m = raftpb::Message{
+            type: raftpb::MessageType.MsgHeartbeat,
+            to: 1,
+            from: 2,  // illegal, but we get away with it
+            term: 1,
+            entries: List<raftpb::Entry>.new(),
+            commit: 11,
+            responses: List<raftpb::Message>.new(),
+            ..
+        }
+        if raw_node->step(m).error != null {}
+    }
+}
+
+// TestRawNodeBoundedLogGrowthWithPartition tests a scenario where a leader is
+// partitioned from a quorum of nodes. It verifies that the leader's log is
+// protected from unbounded growth even as new entries continue to be proposed.
+// This protection is provided by the MaxUncommittedEntriesSize configuration.
+test "TestRawNodeBoundedLogGrowthWithPartition" {
+    let max_entries: usize = 16
+    let data = List<u8>.from("testdata")
+    let test_entry = raftpb::Entry{ data: data.clone(), .. }
+    let max_entry_size: EntryPayloadSize = u64(max_entries) * payload_size(test_entry)
+
+    let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
+    var cfg: Config<MemoryStorage> = new_test_config(1, 10, 1, own s)
+    cfg.max_uncommitted_entries_size = max_entry_size
+    var raw_node = RawNode<MemoryStorage>.new(own cfg)
+
+    // Become the leader and apply empty entry.
+    if raw_node->campaign().error != null {}
+    for {
+        let rd: Ready = raw_node->ready()
+        append_to_storage(mut raw_node, rd.entries)
+        raw_node->advance()
+        if rd.committed_entries.len() > 0 {
+            break
+        }
+    }
+
+    // Simulate a network partition while we make our proposals by never
+    // committing anything. These proposals should not cause the leader's
+    // log to grow indefinitely.
+    for _ in 0..<1024 {
+        if raw_node->propose(data).error != null {}
+    }
+
+    // Check the size of leader's uncommitted log tail. It should not exceed the
+    // MaxUncommittedEntriesSize limit.
+    testing::expect_eq(raw_node.raft.uncommitted_size, max_entry_size)
+
+    // Recover from the partition. The uncommitted tail of the Raft log should
+    // disappear as entries are committed.
+    var rd: Ready = raw_node->ready()
+    testing::expect_eq(rd.entries.len(), max_entries)
+    append_to_storage(mut raw_node, rd.entries)
+    raw_node->advance()
+
+    // Entries are appended, but not applied.
+    testing::expect_eq(raw_node.raft.uncommitted_size, max_entry_size)
+
+    rd = raw_node->ready()
+    testing::expect_eq(rd.entries.len(), 0)
+    testing::expect_eq(rd.committed_entries.len(), max_entries)
+    raw_node->advance()
+
+    testing::expect_eq(raw_node.raft.uncommitted_size, 0)
 }
 
 test "TestRawNodeConsumeReady" {
