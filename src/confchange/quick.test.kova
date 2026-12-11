@@ -19,10 +19,6 @@ import raft::tracker
 import std::random
 import std::testing
 
-// TestConfChangeQuick uses quickcheck to verify that simple and joint config
-// changes arrive at the same result.
-//
-// Go's quick.CheckEqual with MaxCount 1000: 1000 random inputs from a fixed seed.
 test "TestConfChangeQuick" {
     var rng = random::PredictableGenerator.new(1)
     for i in 0..<1000 {
@@ -46,7 +42,6 @@ test "TestConfChangeQuick" {
     }
 }
 
-// Go's wrapper(runWithSimple) and wrapper(runWithJoint), failing on an error.
 fn run_quick(
     setup: []raftpb::ConfChangeSingle,
     ccs: []raftpb::ConfChangeSingle,
@@ -71,15 +66,12 @@ fn run_quick(
 
 fn (c: mut Changer)->run_with_joint(ccs: []raftpb::ConfChangeSingle) !ChangeError {
     let r: Changed = try c.enter_joint(false, ccs)
-    // Also do this with autoLeave on, just to check that we'd get the same
-    // result.
     var r2a: Changed = try c.enter_joint(true, ccs)
     r2a.config.auto_leave = false
     testing::expect_eq(r, r2a)
     c.tracker.config = r.config.clone()
     c.tracker.progress = r.progress.clone()
     let r2b: Changed = try c.leave_joint()
-    // Reset back to the main branch with autoLeave=false.
     c.tracker.config = r.config.clone()
     c.tracker.progress = r.progress.clone()
     let r3: Changed = try c.leave_joint()
@@ -96,7 +88,6 @@ fn (c: mut Changer)->run_with_simple(ccs: []raftpb::ConfChangeSingle) !ChangeErr
     }
 }
 
-// Go's genCC: num() changes, each with typ() and id().
 fn gen_cc(
     rng: mut random::PredictableGenerator,
     n: usize,
@@ -111,9 +102,6 @@ fn gen_cc(
             id = 1 + rng->below(u64(5))
         } else {
             typ = conf_change_type(rng->below(4))
-            // Note that num() >= 1, so we're never returning 1 from this method,
-            // meaning that we'll never touch NodeId one, which is special to avoid
-            // voterless configs altogether in this test.
             id = 1 + (1 + rng->below(u64(9)))
         }
         ccs->push(raftpb::ConfChangeSingle{ type: typ, node_id: id })
@@ -121,17 +109,12 @@ fn gen_cc(
     return ccs
 }
 
-// Go's confChanges.Generate.
 fn gen_conf_changes(rng: mut random::PredictableGenerator) List<raftpb::ConfChangeSingle> {
     let n: usize = 1 + rng->below(9)
     return gen_cc(mut rng, n, false)
 }
 
-// Go's initialChanges.Generate.
 fn gen_initial_changes(rng: mut random::PredictableGenerator) List<raftpb::ConfChangeSingle> {
-    // NodeId one is special - it's in the initial config and will be a voter
-    // always (this is to avoid uninteresting edge cases where the simple conf
-    // changes can't easily make progress).
     var ccs = List<raftpb::ConfChangeSingle>.new()
     ccs->push(raftpb::ConfChangeSingle{ type: raftpb::ConfChangeType.AddNode, node_id: 1 })
     let n: usize = 1 + rng->below(5)
@@ -139,7 +122,6 @@ fn gen_initial_changes(rng: mut random::PredictableGenerator) List<raftpb::ConfC
     return ccs
 }
 
-// Go's pb.ConfChangeType(n), n below len(pb.ConfChangeType_name).
 fn conf_change_type(n: usize) raftpb::ConfChangeType {
     match n {
         0 => return raftpb::ConfChangeType.AddNode

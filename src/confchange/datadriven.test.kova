@@ -20,8 +20,6 @@ import raft::tracker
 import std
 import std::testing
 
-// Go's one test walking testdata/ is one test per file here, named as Go's subtests.
-
 const TESTDATA_FILES: [9]String = [
     "joint_autoleave.txt",
     "joint_idempotency.txt",
@@ -76,25 +74,11 @@ test "TestConfChangeDataDriven: a test per testdata file" (io: std::Io) {
 
 fn run_file(name: String, io: std::Io) !std::IoError {
     var h = ConfChangeHandler{
-        c: Changer{
-            tracker: tracker::ProgressTracker.new(10, 0),
-            // incremented in this test with each cmd
-            last_index: 0,
-        },
+        c: Changer{ tracker: tracker::ProgressTracker.new(10, 0), last_index: 0 },
     }
     try datadriven::run_test("testdata/${name}", mut h, io)
 }
 
-// The test files use the commands
-// - simple: run a simple conf change (i.e. no joint consensus),
-// - enter-joint: enter a joint config, and
-// - leave-joint: leave a joint config.
-// The first two take a list of config changes, which have the following
-// syntax:
-// - vn: make n a voter,
-// - ln: make n a learner,
-// - rn: remove n, and
-// - un: update n.
 struct ConfChangeHandler implements datadriven::Handler {
     c: Changer,
 }
@@ -106,8 +90,6 @@ fn (h: mut ConfChangeHandler)->handle(d: datadriven::TestData) String {
 }
 
 fn (h: mut ConfChangeHandler)->run(d: datadriven::TestData) String {
-    // Go parses the tokens here as raftpb's ConfChangesFromString does, with the
-    // same messages.
     let ccs: List<raftpb::ConfChangeSingle>!raftpb::ConfChangesError = raftpb::conf_changes_from_string(
         d.input,
     )

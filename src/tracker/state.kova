@@ -16,24 +16,19 @@
 
 import std
 
-// StateType is the state of a tracked follower.
+// How the leader sends entries to a follower.
 pub enum StateType implements std::Equality, std::Format {
-    // Probe indicates a follower whose last index isn't known. Such a
-    // follower is "probed" (i.e. an append sent periodically) to narrow down
-    // its last index. In the ideal (and common) case, only one round of probing
-    // is necessary as the follower will react with a hint. Followers that are
-    // probed over extended periods of time are often offline.
+    // The follower's last index is unknown: the leader sends one append at a
+    // time, at most one per heartbeat, until a reply locates it.
     Probe,
-    // Replicate is the state steady in which a follower eagerly receives
-    // log entries to append to its log.
+    // The leader streams appends to the follower, up to its inflight limits.
     Replicate,
-    // Snapshot indicates a follower that needs log entries not available
-    // from the leader's Raft log. Such a follower needs a full snapshot to
-    // return to Replicate.
+    // The follower needs entries the leader's log no longer has: it is sent a
+    // snapshot, and no appends until that is resolved.
     Snapshot,
 }
 
-// Upstream's names: `StateProbe`, `StateReplicate`, `StateSnapshot`.
+// Prints `StateProbe`, `StateReplicate` or `StateSnapshot`.
 pub fn (st: StateType).format(out: mut String) {
     match st {
         StateType.Probe => out->append("StateProbe")

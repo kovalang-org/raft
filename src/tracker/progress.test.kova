@@ -89,7 +89,6 @@ test "TestProgressBecomeProbe" {
             wnext: 2,
         },
         BecomeProbeCase{
-            // snapshot finish
             p: Progress{
                 matched: matched,
                 next: 5,
@@ -101,7 +100,6 @@ test "TestProgressBecomeProbe" {
             wnext: 11,
         },
         BecomeProbeCase{
-            // snapshot failure
             p: Progress{
                 matched: matched,
                 next: 5,
@@ -161,13 +159,9 @@ test "TestProgressUpdate" {
     let prev_m: u64 = 3
     let prev_n: u64 = 5
     let tests: [4]UpdateCase = [
-        // do not decrease match, next
         UpdateCase{ update: prev_m - 1, wm: prev_m, wn: prev_n, wok: false },
-        // do not decrease next
         UpdateCase{ update: prev_m, wm: prev_m, wn: prev_n, wok: false },
-        // increase match, do not decrease next
         UpdateCase{ update: prev_m + 1, wm: prev_m + 1, wn: prev_n, wok: true },
-        // increase match, next
         UpdateCase{ update: prev_m + 2, wm: prev_m + 2, wn: prev_n + 1, wok: true },
     ]
     for tt in tests {
@@ -191,7 +185,6 @@ struct MaybeDecrCase {
 
 test "TestProgressMaybeDecr" {
     let tests: [10]MaybeDecrCase = [
-        // state replicate and rejected is not greater than match
         MaybeDecrCase{
             state: StateType.Replicate,
             m: 5,
@@ -201,7 +194,6 @@ test "TestProgressMaybeDecr" {
             w: false,
             wn: 10,
         },
-        // state replicate and rejected is not greater than match
         MaybeDecrCase{
             state: StateType.Replicate,
             m: 5,
@@ -211,8 +203,6 @@ test "TestProgressMaybeDecr" {
             w: false,
             wn: 10,
         },
-        // state replicate and rejected is greater than match
-        // directly decrease to match+1
         MaybeDecrCase{
             state: StateType.Replicate,
             m: 5,
@@ -222,9 +212,7 @@ test "TestProgressMaybeDecr" {
             w: true,
             wn: 6,
         },
-        // next-1 != rejected is always false
         MaybeDecrCase{ state: StateType.Probe, m: 0, n: 0, rejected: 0, last: 0, w: false, wn: 0 },
-        // next-1 != rejected is always false
         MaybeDecrCase{
             state: StateType.Probe,
             m: 0,
@@ -234,15 +222,10 @@ test "TestProgressMaybeDecr" {
             w: false,
             wn: 10,
         },
-        // next>1 = decremented by 1
         MaybeDecrCase{ state: StateType.Probe, m: 0, n: 10, rejected: 9, last: 9, w: true, wn: 9 },
-        // next>1 = decremented by 1
         MaybeDecrCase{ state: StateType.Probe, m: 0, n: 2, rejected: 1, last: 1, w: true, wn: 1 },
-        // next<=1 = reset to 1
         MaybeDecrCase{ state: StateType.Probe, m: 0, n: 1, rejected: 0, last: 0, w: true, wn: 1 },
-        // decrease to min(rejected, last+1)
         MaybeDecrCase{ state: StateType.Probe, m: 0, n: 10, rejected: 9, last: 2, w: true, wn: 3 },
-        // rejected < 1, reset to 1
         MaybeDecrCase{ state: StateType.Probe, m: 0, n: 10, rejected: 9, last: 0, w: true, wn: 1 },
     ]
     for tt in tests {

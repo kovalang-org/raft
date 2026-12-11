@@ -17,7 +17,6 @@
 import std::testing
 
 test "TestInflightsAdd" {
-    // no rotating case
     var ins = Inflights{
         size: 10,
         buffer: List<Inflight>.filled(10, Inflight{ index: 0, bytes: 0 }),
@@ -34,7 +33,6 @@ test "TestInflightsAdd" {
         bytes: 510,
         size: 10,
         buffer: inflights_buffer(
-            // in flight: buffer[0, 5)
             [0, 1, 2, 3, 4, 0, 0, 0, 0, 0],
             [100, 101, 102, 103, 104, 0, 0, 0, 0, 0],
         ),
@@ -52,7 +50,6 @@ test "TestInflightsAdd" {
         bytes: 1045,
         size: 10,
         buffer: inflights_buffer(
-            // in flight: buffer[0, 10)
             [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
             [100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
         ),
@@ -60,7 +57,6 @@ test "TestInflightsAdd" {
     }
     testing::expect_eq(ins, want_in2)
 
-    // rotating case
     var in2 = Inflights{
         start: 5,
         size: 10,
@@ -78,7 +74,6 @@ test "TestInflightsAdd" {
         bytes: 510,
         size: 10,
         buffer: inflights_buffer(
-            // in flight: buffer[5, 10)
             [0, 0, 0, 0, 0, 0, 1, 2, 3, 4],
             [0, 0, 0, 0, 0, 100, 101, 102, 103, 104],
         ),
@@ -96,7 +91,6 @@ test "TestInflightsAdd" {
         bytes: 1045,
         size: 10,
         buffer: inflights_buffer(
-            // in flight: buffer[5, 10), then buffer[0, 5)
             [5, 6, 7, 8, 9, 0, 1, 2, 3, 4],
             [105, 106, 107, 108, 109, 100, 101, 102, 103, 104],
         ),
@@ -106,7 +100,6 @@ test "TestInflightsAdd" {
 }
 
 test "TestInflightFreeTo" {
-    // no rotating case
     var ins = Inflights.new(10, 0)
     for i in 0..<10 {
         ins->add(u64(i), u64(100 + i))
@@ -120,7 +113,6 @@ test "TestInflightFreeTo" {
         bytes: 945,
         size: 10,
         buffer: inflights_buffer(
-            // in flight: buffer[1, 10)
             [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
             [100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
         ),
@@ -136,7 +128,6 @@ test "TestInflightFreeTo" {
         bytes: 535,
         size: 10,
         buffer: inflights_buffer(
-            // in flight: buffer[5, 10)
             [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
             [100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
         ),
@@ -152,7 +143,6 @@ test "TestInflightFreeTo" {
         bytes: 109,
         size: 10,
         buffer: inflights_buffer(
-            // in flight: buffer[9, 10)
             [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
             [100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
         ),
@@ -160,7 +150,6 @@ test "TestInflightFreeTo" {
     }
     testing::expect_eq(ins, want_in2)
 
-    // rotating case
     for i in 10..<15 {
         ins->add(u64(i), u64(100 + i))
     }
@@ -173,7 +162,6 @@ test "TestInflightFreeTo" {
         bytes: 227,
         size: 10,
         buffer: inflights_buffer(
-            // in flight: buffer[3, 5)
             [10, 11, 12, 13, 14, 5, 6, 7, 8, 9],
             [110, 111, 112, 113, 114, 105, 106, 107, 108, 109],
         ),
@@ -188,7 +176,6 @@ test "TestInflightFreeTo" {
         n: 0,
         size: 10,
         buffer: inflights_buffer(
-            // none in flight; start back at 0
             [10, 11, 12, 13, 14, 5, 6, 7, 8, 9],
             [110, 111, 112, 113, 114, 105, 106, 107, 108, 109],
         ),
@@ -197,8 +184,6 @@ test "TestInflightFreeTo" {
     testing::expect_eq(ins, want_in4)
 }
 
-// Go's TestInflightsFull runs each case as a subtest that ends in a panicking
-// add(); a panic can't be caught, so each case is its own test.
 fn inflights_full(size: usize, max_bytes: u64, full_at: usize, free_le: u64, again_at: usize) {
     var ins = Inflights.new(size, max_bytes)
 
@@ -252,18 +237,14 @@ test "TestInflightsFull/larger-overflow" panics "cannot add into a Full inflight
 
 test "TestInflightsReset" {
     var ins = Inflights.new(10, 1000)
-    // Imitate a semi-realistic flow during which the inflight tracker is
-    // periodically reset to empty. Byte usage must not "leak" across resets.
     var index: u64 = 0
     for _ in 0..<100 {
         ins->reset()
-        // Add 5 messages. They should not max out the limit yet.
         for _ in 0..<5 {
             testing::expect(!ins.full())
             index += 1
             ins->add(index, 16)
         }
-        // Ack all but last 2 indices.
         ins->free_le(index - 2)
         testing::expect(!ins.full())
         testing::expect_eq(ins.count(), 2)

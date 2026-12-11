@@ -94,6 +94,7 @@ confchange:
 - Variadic `ccs ...*pb.ConfChangeSingle` → `ccs: []raftpb::ConfChangeSingle`; `c.Simple(cc)` → `c.simple([cc])`.
 - `TestConfChangeDataDriven`'s own token parser → `raftpb::conf_changes_from_string` (the same code, the same messages); its `defer c.LastIndex++` → `handle` increments after `run`.
 - `TestConfChangeQuick`'s `quick.CheckEqual` of two `*Changer`s → their config and progress compared (`ProgressTracker` has no `==`; the rest is equal by construction); its `t.Log` of the first five runs → none.
+- Test generators `confChanges`, `initialChanges`, `rndConfChange` (`Generate` methods) and `genCC(num, id, typ)` (closures over `rand`) → `gen_conf_changes(rng)`, `gen_initial_changes(rng)`, `gen_conf_state(rng)`, `gen_cc(rng, n, initial)`; `wrapper(runWithSimple)`, `wrapper(runWithJoint)` → `run_quick(setup, ccs, with_joint)`, panicking on an error; `TestRestore`'s `f` → `check_restore(cs)`.
 
 raft (root):
 
@@ -203,9 +204,9 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 |---|---:|---:|---:|---:|
 | quorum | 274 | 270 | 404 | 424 |
 | raftpb | 1352 | 1006 | 151 | 516 |
-| tracker | 664 | 640 | 396 | 463 |
-| confchange | 502 | 535 | 342 | 347 |
+| tracker | 664 | 444 | 396 | 427 |
+| confchange | 502 | 387 | 342 | 291 |
 | raft | 4161 | 4013 | 8420 | 8554 |
 | rafttest | 1304 | 1070 | 0 | 124 |
-| total | 8257 | 7534 | 9713 | 10428 |
+| total | 8257 | 7190 | 9713 | 10336 |
 | datadriven (cockroachdb/datadriven, not upstream) | – | 588 | – | 147 |

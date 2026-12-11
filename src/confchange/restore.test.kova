@@ -19,24 +19,13 @@ import raft::tracker
 import std::random
 import std::testing
 
-// gen_conf_state creates a random (valid) ConfState for use with quickcheck.
-// (Go: rndConfChange.Generate.)
 fn gen_conf_state(rng: mut random::PredictableGenerator) raftpb::ConfState {
     var cs: raftpb::ConfState = raftpb::ConfState.new()
-    // NB: never generate the empty ConfState, that one should be unit tested.
     let n_voters: usize = 1 + rng->below(usize(5))
 
     let n_learners: usize = rng->below(usize(5))
-    // The number of voters that are in the outgoing config but not in the
-    // incoming one. (We'll additionally retain a random number of the
-    // incoming voters below).
     let n_removed_voters: usize = rng->below(usize(3))
 
-    // Voters, learners, and removed voters must not overlap. A "removed voter"
-    // is one that we have in the outgoing config but not the incoming one.
-    //
-    // Go's rand.Perm, plus one to each: we want IDs but the permutation is
-    // zero-indexed.
     var ids = List<u64>.new()
     for i in 0..<(2 * (n_voters + n_learners + n_removed_voters)) {
         ids->push(u64(i) + 1)
@@ -52,13 +41,9 @@ fn gen_conf_state(rng: mut random::PredictableGenerator) raftpb::ConfState {
         next += n_learners
     }
 
-    // Roll the dice on how many of the incoming voters we decide were also
-    // previously voters.
     let n_outgoing_retained_voters: usize = rng->below(n_voters + 1)
     cs.voters_outgoing->append(cs.voters[0..<n_outgoing_retained_voters])
     cs.voters_outgoing->append(ids[next..<(next + n_removed_voters)])
-    // Only outgoing voters that are not also incoming voters can be in
-    // learners_next (they represent demotions).
     if n_removed_voters > 0 {
         let n_learners_next: usize = rng->below(n_removed_voters + 1)
         cs.learners_next = ids[next..<(next + n_learners_next)].clone()
@@ -68,7 +53,6 @@ fn gen_conf_state(rng: mut random::PredictableGenerator) raftpb::ConfState {
     return cs
 }
 
-// Go's f: restores cs and checks the result describes it.
 fn check_restore(cs: raftpb::ConfState) {
     let chg = Changer{ tracker: tracker::ProgressTracker.new(20, 0), last_index: 10 }
     let r: Changed!ChangeError = (own chg).restore(cs)
@@ -86,8 +70,6 @@ fn check_restore(cs: raftpb::ConfState) {
     sorted.learners_next->sort()
 
     let cs2: raftpb::ConfState = trk.conf_state()
-    // NB: cs.equivalent does the same "sorting" dance internally, but let's
-    // test it a bit here instead of relying on it.
     testing::expect_eq(sorted, cs2)
     let e: !raftpb::NotEquivalent = sorted.equivalent(cs2)
     if e.error != null {
@@ -99,10 +81,7 @@ fn check_restore(cs: raftpb::ConfState) {
     }
 }
 
-// Go's unit cases, then quick.Check with MaxCount 1000: 1000 random ConfStates
-// from a fixed seed.
 test "TestRestore" {
-    // Unit tests.
     let cases: [4]raftpb::ConfState = [
         raftpb::ConfState.new(),
         raftpb::ConfState{

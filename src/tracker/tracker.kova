@@ -14,68 +14,25 @@
 //
 // Ported to Kova from etcd-io/raft tracker/tracker.go; modified.
 //
-// Package tracker tracks the active configuration of a Raft group and the
-// progress of each peer in it: what the leader knows of each follower's log,
-// and the votes of an election.
+// Tracks a Raft group's active configuration and each peer in it: what the
+// leader knows of each follower's log, and the votes of an election.
 import raft::quorum
 import raft::raftpb
 import std
 
-// Config reflects the configuration tracked in a ProgressTracker.
+// The voters and learners of a group.
 pub struct Config implements std::Equality, std::Format {
     pub voters: quorum::JointConfig,
-    // auto_leave is true if the configuration is joint and a transition to the
-    // incoming configuration should be carried out automatically by Raft when
-    // this is possible. If false, the configuration will be joint until the
-    // application initiates the transition manually.
+    // Whether raft leaves the joint configuration by itself once it can;
+    // false: the application must. Only set while joint.
     pub auto_leave: bool,
-    // learners is a set of IDs corresponding to the learners active in the
-    // current configuration.
-    //
-    // Invariant: learners and voters does not intersect, i.e. if a peer is in
-    // either half of the joint config, it can't be a learner; if it is a
-    // learner it can't be in either half of the joint config. This invariant
-    // simplifies the implementation since it allows peers to have clarity about
-    // its current role without taking into account joint consensus.
+    // Never voters, in either half of `voters`.
     pub learners: Set<u64>,
-    // When we turn a voter into a learner during a joint consensus transition,
-    // we cannot add the learner directly when entering the joint state. This is
-    // because this would violate the invariant that the intersection of
-    // voters and learners is empty. For example, assume a Voter is removed and
-    // immediately re-added as a learner (or in other words, it is demoted):
-    //
-    // Initially, the configuration will be
-    //
-    //   voters:   {1 2 3}
-    //   learners: {}
-    //
-    // and we want to demote 3. Entering the joint configuration, we naively get
-    //
-    //   voters:   {1 2} & {1 2 3}
-    //   learners: {3}
-    //
-    // but this violates the invariant (3 is both voter and learner). Instead,
-    // we get
-    //
-    //   voters:   {1 2} & {1 2 3}
-    //   learners: {}
-    //   next_learners: {3}
-    //
-    // Where 3 is now still purely a voter, but we are remembering the intention
-    // to make it a learner upon transitioning into the final configuration:
-    //
-    //   voters:   {1 2}
-    //   learners: {3}
-    //   next_learners: {}
-    //
-    // Note that next_learners is not used while adding a learner that is not
-    // also a voter in the joint config. In this case, the learner is added
-    // right away when entering the joint configuration, so that it is caught up
-    // as soon as possible.
+    // Outgoing voters to make learners on leaving the joint configuration
+    // (until then, they can't be both).
     pub learners_next: Set<u64>,
 }
 
-// Go's zero value, `Config{}`: no voters, no learners.
 pub fn Config.new() Config {
     return Config{
         voters: quorum::JointConfig.new(),
@@ -85,8 +42,8 @@ pub fn Config.new() Config {
     }
 }
 
-// Go prints learners and learners_next when the map is non-nil; upstream keeps
-// an empty one nil, so here: when non-empty.
+// Prints `voters=…`, then `learners=…` and `learners_next=…` when non-empty
+// and `autoleave` when set.
 pub fn (c: Config).format(out: mut String) {
     out->append("voters=${c.voters}")
     if c.learners.len() > 0 {
@@ -102,25 +59,23 @@ pub fn (c: Config).format(out: mut String) {
     }
 }
 
-// Go's Clone() → the generated .clone(), which copies auto_leave too; Go's
-// leaves it false. Callers that rely on that (confchange's check_and_copy,
-// getStatus) clear it.
-
-// ProgressTracker tracks the currently active configuration and the information
-// known about the nodes and learners in it. In particular, it tracks the match
-// index for each peer which in turn allows reasoning about the committed index.
+// The active configuration, each peer's progress, and the votes of an election.
 pub struct ProgressTracker {
     pub config: Config,
 
+    // Every voter's and learner's, by ID.
     pub progress: ProgressMap,
 
+    // By voter ID: granted or not.
     pub votes: Map<u64, bool>,
 
+    // The message limit of each new progress's `inflights`.
     pub max_inflight: usize,
+    // Their byte limit (0: none).
     pub max_inflight_bytes: u64,
 }
 
-// new initializes a ProgressTracker. (Go: MakeProgressTracker.)
+// An empty configuration, with the inflight limits of new progresses.
 pub fn ProgressTracker.new(max_inflight: usize, max_bytes: u64) ProgressTracker {
     return ProgressTracker{
         config: Config.new(),
@@ -131,7 +86,7 @@ pub fn ProgressTracker.new(max_inflight: usize, max_bytes: u64) ProgressTracker 
     }
 }
 
-// conf_state returns a ConfState representing the active configuration.
+// The configuration as a `raftpb::ConfState`, each list sorted.
 pub fn (p: ProgressTracker).conf_state() raftpb::ConfState {
     return raftpb::ConfState{
         voters: p.config.voters.incoming.slice(),
@@ -142,14 +97,12 @@ pub fn (p: ProgressTracker).conf_state() raftpb::ConfState {
     }
 }
 
-// is_singleton returns true if (and only if) there is only one voting member
-// (i.e. the leader) in the current configuration.
+// Whether the configuration has one voter (the leader) and isn't joint.
 pub fn (p: ProgressTracker).is_singleton() bool {
     return p.config.voters.incoming.ids.len() == 1 && p.config.voters.outgoing.ids.len() == 0
 }
 
-// is_voter returns true if (and only if) id is a voting member of the current
-// configuration, i.e. it is in either half of a joint configuration.
+// Whether `id` is a voter in either half of the configuration.
 pub fn (p: ProgressTracker).is_voter(id: u64) bool {
     return p.config.voters.incoming.ids.contains(id) || p.config.voters.outgoing.ids.contains(id)
 }
@@ -158,7 +111,6 @@ struct MatchAckIndexer implements quorum::AckedIndexer {
     m: ProgressMap,
 }
 
-// acked_index implements AckedIndexer.
 fn (l: MatchAckIndexer).acked_index(id: u64) ?quorum::Index {
     let pr: ?Progress = l.m.get(id)
     if pr == null {
@@ -167,17 +119,14 @@ fn (l: MatchAckIndexer).acked_index(id: u64) ?quorum::Index {
     return pr.matched
 }
 
-// committed returns the largest log index known to be committed based on what
-// the voting members of the group have acknowledged.
+// The highest index a quorum of voters has acknowledged (of each half, while
+// joint).
 pub fn (p: ProgressTracker).committed() u64 {
     return p.config.voters.committed_index(MatchAckIndexer{ m: p.progress })
 }
 
-// visit gives the IDs of all tracked progresses in stable (sorted) order.
-//
-// Go's Visit(f) calls f with each ID and Progress; its callers mutate both the
-// Progress and the rest of the raft state from f. Here the caller loops over
-// the IDs and reaches the Progress itself: `for id in trk.visit() { … }`.
+// The IDs in `progress`, sorted: loop over them and reach each progress
+// through `progress->at(id)`.
 pub fn (p: ProgressTracker).visit() List<u64> {
     var ids = List<u64>.new()
     ids->reserve(p.progress.len())
@@ -188,8 +137,7 @@ pub fn (p: ProgressTracker).visit() List<u64> {
     return ids
 }
 
-// quorum_active returns true if the quorum is active from the view of the local
-// raft state machine. Otherwise, it returns false.
+// Whether a quorum of voters has `recent_active` set.
 pub fn (p: ProgressTracker).quorum_active() bool {
     var votes = Map<u64, bool>.new()
     for id in p.visit() {
@@ -203,47 +151,40 @@ pub fn (p: ProgressTracker).quorum_active() bool {
     return p.config.voters.vote_result(votes) == quorum::VoteResult.Won
 }
 
-// voter_nodes returns a sorted slice of voters.
+// The voters of both halves, sorted.
 pub fn (p: ProgressTracker).voter_nodes() List<u64> {
     var nodes: List<u64> = p.config.voters.ids().into_list()
     nodes->sort()
     return nodes
 }
 
-// learner_nodes returns a sorted slice of learners.
+// The learners, sorted.
 pub fn (p: ProgressTracker).learner_nodes() List<u64> {
     var nodes: List<u64> = p.config.learners.clone().into_list()
     nodes->sort()
     return nodes
 }
 
-// reset_votes prepares for a new round of vote counting via record_vote.
 pub fn (p: mut ProgressTracker)->reset_votes() {
     p.votes = Map<u64, bool>.new()
 }
 
-// record_vote records that the node with the given id voted for this Raft
-// instance if v == true (and declined it otherwise).
+// Records `id`'s vote, granted if `v`; a later vote from the same `id` is
+// ignored.
 pub fn (p: mut ProgressTracker)->record_vote(id: u64, v: bool) {
     if !p.votes.contains(id) {
         p.votes->put(id, v)
     }
 }
 
-// Tally is what tally_votes counts: Go's (granted, rejected, result) results.
 pub struct Tally implements std::Equality {
     pub granted: usize,
     pub rejected: usize,
     pub result: quorum::VoteResult,
 }
 
-// tally_votes returns the number of granted and rejected votes, and whether the
-// election outcome is known.
+// The voters' granted and rejected votes, and whether the election is decided.
 pub fn (p: ProgressTracker).tally_votes() Tally {
-    // Make sure to populate granted/rejected correctly even if the votes map
-    // contains members no longer part of the configuration. This doesn't really
-    // matter in the way the numbers are used (they're informational), but might
-    // as well get it right.
     var granted: usize = 0
     var rejected: usize = 0
     for e in p.progress.entries() {
