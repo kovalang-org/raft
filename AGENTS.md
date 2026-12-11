@@ -3,9 +3,9 @@ Private docs + task board: if `ape/` exists, run `ape`, then read `ape/_FRAMEWOR
 add to this file, which holds the rules shared with everyone working on the code.
 <!-- /ape -->
 
-# kova-raft
+# raft
 
-A port of [etcd-io/raft](https://github.com/etcd-io/raft) (Go) to [Kova](https://github.com/kovalang-org/kova): the Raft consensus library under etcd, decision logic only (no network, no disk). It follows upstream commit `2acdff9d79e3` and keeps its behaviour, tests and scenario files.
+A Kova port of [etcd-io/raft](https://github.com/etcd-io/raft) (Go) to [Kova](https://github.com/kovalang-org/kova): the Raft consensus library under etcd, decision logic only (no network, no disk). It follows upstream commit `2acdff9d79e3` and keeps its behaviour, tests and scenario files.
 
 ## Learning Kova
 
