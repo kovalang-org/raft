@@ -1,0 +1,138 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft confchange/restore_test.go; modified.
+
+import raft::raftpb
+import raft::tracker
+import std::random
+import std::testing
+
+// gen_conf_state creates a random (valid) ConfState for use with quickcheck.
+// (Go: rndConfChange.Generate.)
+fn gen_conf_state(rng: mut random::PredictableGenerator) raftpb::ConfState {
+    var cs: raftpb::ConfState = raftpb::ConfState.new()
+    // NB: never generate the empty ConfState, that one should be unit tested.
+    let n_voters: usize = 1 + rng->below(usize(5))
+
+    let n_learners: usize = rng->below(usize(5))
+    // The number of voters that are in the outgoing config but not in the
+    // incoming one. (We'll additionally retain a random number of the
+    // incoming voters below).
+    let n_removed_voters: usize = rng->below(usize(3))
+
+    // Voters, learners, and removed voters must not overlap. A "removed voter"
+    // is one that we have in the outgoing config but not the incoming one.
+    //
+    // Go's rand.Perm, plus one to each: we want IDs but the permutation is
+    // zero-indexed.
+    var ids = List<u64>.new()
+    for i in 0..<(2 * (n_voters + n_learners + n_removed_voters)) {
+        ids->push(u64(i) + 1)
+    }
+    rng->shuffle(mut ids)
+    var next: usize = 0
+
+    cs.voters = ids[next..<(next + n_voters)].clone()
+    next += n_voters
+
+    if n_learners > 0 {
+        cs.learners = ids[next..<(next + n_learners)].clone()
+        next += n_learners
+    }
+
+    // Roll the dice on how many of the incoming voters we decide were also
+    // previously voters.
+    let n_outgoing_retained_voters: usize = rng->below(n_voters + 1)
+    cs.voters_outgoing->append(cs.voters[0..<n_outgoing_retained_voters])
+    cs.voters_outgoing->append(ids[next..<(next + n_removed_voters)])
+    // Only outgoing voters that are not also incoming voters can be in
+    // learners_next (they represent demotions).
+    if n_removed_voters > 0 {
+        let n_learners_next: usize = rng->below(n_removed_voters + 1)
+        cs.learners_next = ids[next..<(next + n_learners_next)].clone()
+    }
+
+    cs.auto_leave = cs.voters_outgoing.len() > 0 && rng->below(usize(2)) == 1
+    return cs
+}
+
+// Go's f: restores cs and checks the result describes it.
+fn check_restore(cs: raftpb::ConfState) {
+    let chg = Changer{ tracker: tracker::ProgressTracker.new(20, 0), last_index: 10 }
+    let r: Changed!ChangeError = (own chg).restore(cs)
+    if r.error != null {
+        panic("restoring ${cs:?}: ${r.error}")
+    }
+    var trk: tracker::ProgressTracker = tracker::ProgressTracker.new(20, 0)
+    trk.config = own r.config
+    trk.progress = own r.progress
+
+    var sorted: raftpb::ConfState = cs.clone()
+    sorted.voters->sort()
+    sorted.learners->sort()
+    sorted.voters_outgoing->sort()
+    sorted.learners_next->sort()
+
+    let cs2: raftpb::ConfState = trk.conf_state()
+    // NB: cs.equivalent does the same "sorting" dance internally, but let's
+    // test it a bit here instead of relying on it.
+    testing::expect_eq(sorted, cs2)
+    let e: !raftpb::NotEquivalent = sorted.equivalent(cs2)
+    if e.error != null {
+        panic("${e.error}")
+    }
+    let e2: !raftpb::NotEquivalent = cs2.equivalent(sorted)
+    if e2.error != null {
+        panic("${e2.error}")
+    }
+}
+
+// Go's unit cases, then quick.Check with MaxCount 1000: 1000 random ConfStates
+// from a fixed seed.
+test "TestRestore" {
+    // Unit tests.
+    let cases: [4]raftpb::ConfState = [
+        raftpb::ConfState.new(),
+        raftpb::ConfState{
+            voters: List<u64>.from([1, 2, 3]),
+            learners: List<u64>.new(),
+            voters_outgoing: List<u64>.new(),
+            learners_next: List<u64>.new(),
+            ..
+        },
+        raftpb::ConfState{
+            voters: List<u64>.from([1, 2, 3]),
+            learners: List<u64>.from([4, 5, 6]),
+            voters_outgoing: List<u64>.new(),
+            learners_next: List<u64>.new(),
+            ..
+        },
+        raftpb::ConfState{
+            voters: List<u64>.from([1, 2, 3]),
+            learners: List<u64>.from([5]),
+            voters_outgoing: List<u64>.from([1, 2, 4, 6]),
+            learners_next: List<u64>.from([4]),
+            ..
+        },
+    ]
+    for cs in cases {
+        check_restore(raftpb::ensure_conf_state(cs.clone()))
+    }
+
+    var rng = random::PredictableGenerator.new(1)
+    for _ in 0..<1000 {
+        check_restore(gen_conf_state(mut rng))
+    }
+}

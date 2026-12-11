@@ -69,7 +69,7 @@ tracker:
 - `NewInflights`, `MakeProgressTracker` → `Inflights.new`, `ProgressTracker.new`; `int` sizes and counts → `usize`.
 - `ProgressMap map[uint64]*Progress` → `type ProgressMap = Map<u64, Progress>`: values, changed in place through `->at(id)`, `->get(id)`; its `String` → `progress_map_string(m)` (`${m}` prints Kova's `Map` text instead).
 - `Config.Learners`, `LearnersNext` (`map[uint64]struct{}`, nil when empty) → `Set<u64>`, so `Config`'s text shows them when non-empty; `Config{}` → `Config.new()`.
-- `Config.Clone()` (copies all but `AutoLeave`) → the generated `.clone()`, which copies it too. confchange's `checkAndCopy` gets the same result (`EnterJoint`, `LeaveJoint` set it; `Simple` refuses a joint config, and a non-joint one has it false); `getStatus` clears it after cloning, as Go's `Status.Config` never shows it.
+- `Config.Clone()` (copies all but `AutoLeave`) → the generated `.clone()`, which copies it too; the callers that rely on Go's clear it after cloning: confchange's `checkAndCopy` (so a non-joint config with `AutoLeave` set is cleared, not refused) and `getStatus` (Go's `Status.Config` never shows it).
 - `ProgressTracker` embeds `Config` → field `config`: `p.Voters` → `p.config.voters`.
 - `Visit(func(id, pr))` → `visit() List<u64>`, the IDs sorted: `for id in trk.visit() { let pr: mut Progress = mut trk.progress->at(id) … }`. Upstream's callbacks change the progress and the rest of the raft state; a callback (reads its captures only) or an iterator over the tracker (holds it while the loop runs) can't. Go's stack buffer for up to 7 IDs → a `List`.
 - `TallyVotes() (granted, rejected int, _ VoteResult)` → `tally_votes() Tally`, a struct of the three.
@@ -78,6 +78,17 @@ tracker:
 - `TestInflightsFull`'s subtests, each ending in a panicking `Add` (`recover`) → one `panics` test per case, `TestInflightsFull/<case>`.
 
 confchange:
+
+- `Changer.Tracker` (a `ProgressTracker` value whose maps Go shares with the caller's) → `tracker: tracker::ProgressTracker`, owned: the caller passes a copy (`r.trk.clone()`) or moves its own in. `LastIndex` → `last_index`.
+- `(tracker.Config, tracker.ProgressMap, error)` results → `Changed!ChangeError`, `Changed{ config, progress }`; `c.err(err)` → `return err`.
+- `errors.New`, `fmt.Errorf` → `enum ChangeError`, formatting as Go's text; `unexpected conf type %d` → none (closed enum).
+- `checkInvariants`' "must be nil when not joint": for `Voters[1]` → none (not joint means it is empty, and a `Set` has no nil); for `LearnersNext` → non-empty. `nilAwareAdd`, `nilAwareDelete` → `Set.add`, `.remove`.
+- `incoming(voters)`, `outgoing(voters)`, `outgoingPtr(&voters)` → `voters.incoming.ids`, `voters.outgoing.ids`.
+- `makeLearner` keeps its `*Progress` across `remove` (which may delete it) and puts it back → a clone put back. `c.remove` (reads nothing of `c`) → `remove(cfg, trk, id)`.
+- `Restore(chg, cs)`, `chain(chg, ops...)` → `(own chg).restore(cs)`, `(own chg).chain(ops)`. Its `ops []func(Changer) (…)`, closures over `cc` and `incoming` → `List<Op>`, `enum Op { Simple{ cc }, EnterJoint{ auto_leave, ccs } }`: a Kova anonymous function is only ever a call argument, never stored. `toConfChangeSingle`'s `(out, in)` → `Singles{ outgoing, incoming }`.
+- Variadic `ccs ...*pb.ConfChangeSingle` → `ccs: []raftpb::ConfChangeSingle`; `c.Simple(cc)` → `c.simple([cc])`.
+- `TestConfChangeDataDriven`'s own token parser → `raftpb::conf_changes_from_string` (the same code, the same messages); its `defer c.LastIndex++` → `handle` increments after `run`.
+- `TestConfChangeQuick`'s `quick.CheckEqual` of two `*Changer`s → their config and progress compared (`ProgressTracker` has no `==`; the rest is equal by construction); its `t.Log` of the first five runs → none.
 
 raft (root):
 
@@ -128,7 +139,7 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 | raft | 4442 | 1640 | 7517 | 2673 |
 | raftpb | 1352 | 1006 | 185 | 516 |
 | quorum | 274 | 270 | 404 | 424 |
-| tracker | 664 | 639 | 396 | 463 |
-| confchange | 502 | 2 | 342 | 0 |
+| tracker | 664 | 640 | 396 | 463 |
+| confchange | 502 | 535 | 342 | 347 |
 | rafttest | 1304 | 2 | 0 | 0 |
 | datadriven (cockroachdb/datadriven, not upstream) | – | 619 | – | 150 |

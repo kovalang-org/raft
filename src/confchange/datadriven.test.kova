@@ -1,0 +1,144 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft confchange/datadriven_test.go; modified.
+
+import raft::datadriven
+import raft::raftpb
+import raft::tracker
+import std
+import std::testing
+
+// Go's one test walking testdata/ is one test per file here, named as Go's subtests.
+
+const TESTDATA_FILES: [9]String = [
+    "joint_autoleave.txt",
+    "joint_idempotency.txt",
+    "joint_learners_next.txt",
+    "joint_safety.txt",
+    "simple_idempotency.txt",
+    "simple_promote_demote.txt",
+    "simple_safety.txt",
+    "update.txt",
+    "zero.txt",
+]
+
+test "TestConfChangeDataDriven/joint_autoleave" (io: std::Io) {
+    try run_file("joint_autoleave.txt", io)
+}
+
+test "TestConfChangeDataDriven/joint_idempotency" (io: std::Io) {
+    try run_file("joint_idempotency.txt", io)
+}
+
+test "TestConfChangeDataDriven/joint_learners_next" (io: std::Io) {
+    try run_file("joint_learners_next.txt", io)
+}
+
+test "TestConfChangeDataDriven/joint_safety" (io: std::Io) {
+    try run_file("joint_safety.txt", io)
+}
+
+test "TestConfChangeDataDriven/simple_idempotency" (io: std::Io) {
+    try run_file("simple_idempotency.txt", io)
+}
+
+test "TestConfChangeDataDriven/simple_promote_demote" (io: std::Io) {
+    try run_file("simple_promote_demote.txt", io)
+}
+
+test "TestConfChangeDataDriven/simple_safety" (io: std::Io) {
+    try run_file("simple_safety.txt", io)
+}
+
+test "TestConfChangeDataDriven/update" (io: std::Io) {
+    try run_file("update.txt", io)
+}
+
+test "TestConfChangeDataDriven/zero" (io: std::Io) {
+    try run_file("zero.txt", io)
+}
+
+test "TestConfChangeDataDriven: a test per testdata file" (io: std::Io) {
+    testing::expect_eq(try datadriven::files("testdata", io), List<String>.from(TESTDATA_FILES))
+}
+
+fn run_file(name: String, io: std::Io) !std::IoError {
+    var h = ConfChangeHandler{
+        c: Changer{
+            tracker: tracker::ProgressTracker.new(10, 0),
+            // incremented in this test with each cmd
+            last_index: 0,
+        },
+    }
+    try datadriven::run_test("testdata/${name}", mut h, io)
+}
+
+// The test files use the commands
+// - simple: run a simple conf change (i.e. no joint consensus),
+// - enter-joint: enter a joint config, and
+// - leave-joint: leave a joint config.
+// The first two take a list of config changes, which have the following
+// syntax:
+// - vn: make n a voter,
+// - ln: make n a learner,
+// - rn: remove n, and
+// - un: update n.
+struct ConfChangeHandler implements datadriven::Handler {
+    c: Changer,
+}
+
+fn (h: mut ConfChangeHandler)->handle(d: datadriven::TestData) String {
+    let out: String = h->run(d)
+    h.c.last_index += 1
+    return out
+}
+
+fn (h: mut ConfChangeHandler)->run(d: datadriven::TestData) String {
+    // Go parses the tokens here as raftpb's ConfChangesFromString does, with the
+    // same messages.
+    let ccs: List<raftpb::ConfChangeSingle>!raftpb::ConfChangesError = raftpb::conf_changes_from_string(
+        d.input,
+    )
+    if ccs.error != null {
+        return "${ccs.error}"
+    }
+
+    let r: Changed!ChangeError
+    match d.cmd {
+        "simple" => r = h.c.simple(ccs)
+        "enter-joint" => {
+            let auto_leave: bool
+            if d.cmd_args.len() > 0 {
+                auto_leave = d.scan_bool("autoleave")
+            } else {
+                auto_leave = false
+            }
+            r = h.c.enter_joint(auto_leave, ccs)
+        }
+        "leave-joint" => {
+            if ccs.len() > 0 {
+                return "this command takes no input\n"
+            }
+            r = h.c.leave_joint()
+        }
+        _ => return "unknown command"
+    }
+    if r.error != null {
+        return "${r.error}\n"
+    }
+    h.c.tracker.config = own r.config
+    h.c.tracker.progress = own r.progress
+    return "${h.c.tracker.config}\n${tracker::progress_map_string(h.c.tracker.progress)}"
+}

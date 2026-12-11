@@ -103,7 +103,8 @@ pub fn (c: Config).format(out: mut String) {
 }
 
 // Go's Clone() → the generated .clone(), which copies auto_leave too; Go's
-// leaves it false. Callers that relied on that (getStatus) clear it.
+// leaves it false. Callers that rely on that (confchange's check_and_copy,
+// getStatus) clear it.
 
 // ProgressTracker tracks the currently active configuration and the information
 // known about the nodes and learners in it. In particular, it tracks the match
