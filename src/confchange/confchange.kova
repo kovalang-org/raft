@@ -1,0 +1,2 @@
+// Package confchange changes a tracker's configuration: simple and joint changes, and
+// restoring one from a ConfState.

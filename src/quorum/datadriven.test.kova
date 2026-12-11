@@ -1,0 +1,312 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft quorum/datadriven_test.go; modified.
+
+import raft::datadriven
+import std
+import std::testing
+
+// TestDataDriven parses and executes the test cases in ./testdata/*. An entry
+// in such a file specifies the command, which is either of "committed" to check
+// CommittedIndex or "vote" to verify a VoteResult. The underlying configuration
+// and inputs are specified via the arguments 'cfg' and 'cfgj' (for the majority
+// config and, optionally, majority config joint to the first one) and 'idx'
+// (for CommittedIndex) and 'votes' (for VoteResult).
+//
+// Internally, the harness runs some additional checks on each test case for
+// which it is known that the result shouldn't change. For example,
+// interchanging the majority configurations of a joint quorum must not
+// influence the result; if it does, this is noted in the test's output.
+//
+// Go's one test walking testdata/ is one test per file here, named as Go's subtests.
+
+const TESTDATA_FILES: [4]String = [
+    "joint_commit.txt",
+    "joint_vote.txt",
+    "majority_commit.txt",
+    "majority_vote.txt",
+]
+
+test "TestDataDriven/joint_commit" (io: std::Io) {
+    try run_file("joint_commit.txt", io)
+}
+
+test "TestDataDriven/joint_vote" (io: std::Io) {
+    try run_file("joint_vote.txt", io)
+}
+
+test "TestDataDriven/majority_commit" (io: std::Io) {
+    try run_file("majority_commit.txt", io)
+}
+
+test "TestDataDriven/majority_vote" (io: std::Io) {
+    try run_file("majority_vote.txt", io)
+}
+
+test "TestDataDriven: a test per testdata file" (io: std::Io) {
+    testing::expect_eq(try datadriven::files("testdata", io), List<String>.from(TESTDATA_FILES))
+}
+
+fn run_file(name: String, io: std::Io) !std::IoError {
+    var h = QuorumHandler{}
+    try datadriven::run_test("testdata/${name}", mut h, io)
+}
+
+struct QuorumHandler implements datadriven::Handler {}
+
+fn (_: mut QuorumHandler)->handle(d: datadriven::TestData) String {
+    // Two majority configs. The first one is always used (though it may
+    // be empty) and the second one is used iff joint is true.
+    var joint = false
+    var ids = List<u64>.new()
+    var idsj = List<u64>.new()
+    // The committed indexes for the nodes in the config in the order in
+    // which they appear in (ids,idsj), without repetition. An underscore
+    // denotes an omission (i.e. no information for this voter); this is
+    // different from 0. For example,
+    //
+    // cfg=(1,2) cfgj=(2,3,4) idxs=(_,5,_,7) initializes the idx for voter 2
+    // to 5 and that for voter 4 to 7 (and no others).
+    //
+    // cfgj=zero is specified to instruct the test harness to treat cfgj
+    // as zero instead of not specified (i.e. it will trigger a joint
+    // quorum test instead of a majority quorum test for cfg only).
+    var idxs = List<Index>.new()
+    // Votes. These are initialized similar to idxs except the only values
+    // used are 1 (voted against) and 2 (voted for). This looks awkward,
+    // but is convenient because it allows sharing code between the two.
+    var votes = List<Index>.new()
+
+    // Parse the args.
+    for arg in d.cmd_args {
+        for i in 0..<arg.vals.len() {
+            match arg.key {
+                "cfg" => ids->push(arg.scan_u64(i))
+                "cfgj" => {
+                    joint = true
+                    if arg.vals[i] == "zero" {
+                        if arg.vals.len() != 1 {
+                            panic("${d.pos}: cannot mix 'zero' into configuration")
+                        }
+                    } else {
+                        idsj->push(arg.scan_u64(i))
+                    }
+                }
+                "idx" => {
+                    let n: u64
+                    // Register placeholders as zeroes.
+                    if arg.vals[i] == "_" {
+                        n = 0
+                    } else {
+                        n = arg.scan_u64(i)
+                        // This is a restriction caused by the above
+                        // special-casing for _.
+                        if n == 0 {
+                            panic("${d.pos}: cannot use 0 as idx")
+                        }
+                    }
+                    idxs->push(n)
+                }
+                "votes" => {
+                    let s: String = arg.scan_string(i)
+                    match s {
+                        "y" => votes->push(2)
+                        "n" => votes->push(1)
+                        "_" => votes->push(0)
+                        _ => panic("${d.pos}: unknown vote: ${s}")
+                    }
+                }
+                _ => panic("${d.pos}: unknown arg ${arg.key}")
+            }
+        }
+    }
+
+    // Build the two majority configs.
+    let c: MajorityConfig = MajorityConfig.from(ids)
+    let cj: MajorityConfig = MajorityConfig.from(idsj)
+
+    let voters: Set<u64> = JointConfig{ incoming: c.clone(), outgoing: cj.clone() }.ids()
+    if d.cmd == "vote" {
+        if voters.len() != votes.len() {
+            return mismatched_input(voters, votes)
+        }
+    } else if voters.len() != idxs.len() {
+        return mismatched_input(voters, idxs)
+    }
+
+    var buf = ""
+    match d.cmd {
+        "committed" => {
+            let l: MapAckIndexer = make_lookuper(idxs, ids, idsj)
+
+            // Branch based on whether this is a majority or joint quorum
+            // test case.
+            if !joint {
+                let idx: Index = c.committed_index(l)
+                buf->append(c.describe(l))
+                // These alternative computations should return the same
+                // result. If not, print to the output.
+                let a_idx: Index = c.alternative_majority_committed_index(l)
+                if a_idx != idx {
+                    buf->append("${index_string(a_idx)} <-- via alternative computation\n")
+                }
+                // Joining a majority with the empty majority should give same result.
+                let zero_joint = JointConfig{ incoming: c.clone(), outgoing: MajorityConfig.new() }
+                let z_idx: Index = zero_joint.committed_index(l)
+                if z_idx != idx {
+                    buf->append("${index_string(z_idx)} <-- via zero-joint quorum\n")
+                }
+                // Joining a majority with itself should give same result.
+                let self_joint = JointConfig{ incoming: c.clone(), outgoing: c.clone() }
+                let s_idx: Index = self_joint.committed_index(l)
+                if s_idx != idx {
+                    buf->append("${index_string(s_idx)} <-- via self-joint quorum\n")
+                }
+                for id in c.ids.items() {
+                    let iidx: Index = l.acked_index(id) ?? 0
+                    if idx > iidx && iidx > 0 {
+                        // If the committed index was definitely above the currently
+                        // inspected idx, the result shouldn't change if we lower it
+                        // further.
+                        let lo: MapAckIndexer = c.overlay(l, id, iidx - 1)
+                        let lo_idx: Index = c.committed_index(lo)
+                        if lo_idx != idx {
+                            buf->append("${index_string(lo_idx)} <-- overlaying ${id}->${iidx}")
+                        }
+                        let lo0: MapAckIndexer = c.overlay(l, id, 0)
+                        let lo0_idx: Index = c.committed_index(lo0)
+                        if lo0_idx != idx {
+                            buf->append("${index_string(lo0_idx)} <-- overlaying ${id}->0")
+                        }
+                    }
+                }
+                buf->append("${index_string(idx)}\n")
+            } else {
+                let cc = JointConfig{ incoming: c.clone(), outgoing: cj.clone() }
+                buf->append(cc.describe(l))
+                let idx: Index = cc.committed_index(l)
+                // Interchanging the majorities shouldn't make a difference. If it does, print.
+                let swapped = JointConfig{ incoming: cj.clone(), outgoing: c.clone() }
+                let a_idx: Index = swapped.committed_index(l)
+                if a_idx != idx {
+                    buf->append("${index_string(a_idx)} <-- via symmetry\n")
+                }
+                buf->append("${index_string(idx)}\n")
+            }
+        }
+        "vote" => {
+            let ll: MapAckIndexer = make_lookuper(votes, ids, idsj)
+            var l = Map<u64, bool>.new()
+            for e in ll.m.entries() {
+                // NB: 1 == false, 2 == true
+                l->put(e.key, e.value != 1)
+            }
+
+            if !joint {
+                // Test a majority quorum.
+                let r: VoteResult = c.vote_result(l)
+                buf->append("${r}\n")
+            } else {
+                // Run a joint quorum test case.
+                let r: VoteResult = JointConfig{
+                    incoming: c.clone(),
+                    outgoing: cj.clone(),
+                }.vote_result(l)
+                // Interchanging the majorities shouldn't make a difference. If it does, print.
+                let ar: VoteResult = JointConfig{
+                    incoming: cj.clone(),
+                    outgoing: c.clone(),
+                }.vote_result(l)
+                if ar != r {
+                    buf->append("${ar} <-- via symmetry\n")
+                }
+                buf->append("${r}\n")
+            }
+        }
+        _ => panic("${d.pos}: unknown command: ${d.cmd}")
+    }
+    return buf
+}
+
+// Go's `error: mismatched input (explicit or _) for voters %v: %v` with a
+// `map[uint64]struct{}` and an `[]Index`.
+fn mismatched_input(voters: Set<u64>, input: []Index) String {
+    var ids: List<u64> = voters.clone().into_list()
+    ids->sort()
+    var out = "error: mismatched input (explicit or _) for voters map["
+    for i, id in ids {
+        if i > 0 {
+            out->append(" ")
+        }
+        out->append("${id}:{}")
+    }
+    out->append("]: [")
+    for i, x in input {
+        if i > 0 {
+            out->append(" ")
+        }
+        out->append(index_string(x))
+    }
+    out->append("]")
+    return out
+}
+
+// Returns an AckedIndexer which has the specified indexes mapped to the
+// right IDs.
+fn make_lookuper(idxs: []Index, ids: []u64, idsj: []u64) MapAckIndexer {
+    var l = Map<u64, Index>.new()
+    // next to consume from idxs
+    var p: usize = 0
+    var all: List<u64> = ids.clone()
+    all->append(idsj)
+    for id in all {
+        if l.contains(id) {
+            continue
+        }
+        if p < idxs.len() {
+            // NB: this creates zero entries for placeholders that we remove later.
+            // The upshot of doing it that way is to avoid having to specify place-
+            // holders multiple times when omitting voters present in both halves of
+            // a joint config.
+            l->put(id, idxs[p])
+            p += 1
+        }
+    }
+
+    // Zero entries are created by _ placeholders; we don't want
+    // them in the lookuper because "no entry" is different from
+    // "zero entry". Note that we prevent tests from specifying
+    // zero commit indexes, so that there's no confusion between
+    // the two concepts.
+    l->keep_where(fn(e: std::MapEntry<u64, Index>) bool {
+        return e.value != 0
+    })
+    return MapAckIndexer{ m: own l }
+}
+
+fn (c: MajorityConfig).overlay(l: AckedIndexer, id: u64, idx: Index) MapAckIndexer {
+    var ll = Map<u64, Index>.new()
+    for iid in c.ids.items() {
+        if iid == id {
+            ll->put(iid, idx)
+        } else {
+            let found: ?Index = l.acked_index(iid)
+            if found != null {
+                ll->put(iid, found)
+            }
+        }
+    }
+    return MapAckIndexer{ m: own ll }
+}

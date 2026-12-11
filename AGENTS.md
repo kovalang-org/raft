@@ -20,6 +20,10 @@ Do not read Kova's compiler repository, its design documents, or any other Kova 
 
 - `tools/fetch-upstream.sh`: the Go source being ported, at `upstream/etcd-raft/` (ignored by git; read-only reference).
 - `tools/kova check`, `tools/kova test`, `tools/kova test --release`, from the repository root.
+- Layout: package `raft` (`kova.toml`); upstream's root package is the root module (`src/*.kova`), each Go package a module `src/<pkg>/` (`raftpb`, `quorum`, `tracker`, `confchange`, `rafttest`), plus `src/datadriven/` (the scenario runner). Go `x.go` → `x.kova`, `x_test.go` → `x.test.kova` beside it; `raft.pb.go` → `raft_pb.kova`. Every module and its `public` line exist already: no new module, no `kova.toml` edit.
+- One module: `tools/kova test src/quorum`. One file: `tools/kova test src/quorum/majority.test.kova`. One test: `tools/kova test src/quorum --name='TestDescribe'` (exact name).
+- Test names are upstream's: `test "TestDescribe"` for `func TestDescribe`; table cases and `t.Run` subtests loop inside it.
+- Scenario files: copied byte for byte into the module's `testdata/` (root's into `src/rafttest/testdata/`: a root test can't import `rafttest`, import cycle); `tools/check-testdata.sh` diffs them with upstream. One test per file, named as Go's subtest (`TestDataDriven/majority_commit`), plus a test that the list matches the directory: see `src/quorum/datadriven.test.kova`. A handler implements `datadriven::Handler`; `datadriven::run_test` panics at the first mismatch with a diff; a failed test's stderr ends with the directive it failed in. `DATADRIVEN_REWRITE=1 tools/kova test …` writes the files back with the actual output (then `git diff`).
 - Commits: Conventional Commits (`feat(quorum): …`, `test(confchange): …`, `fix: …`), the why in the body.
 
 ## Porting rules
@@ -29,6 +33,7 @@ Do not read Kova's compiler repository, its design documents, or any other Kova 
 - Not ported: `node.go`, `rafttest/node.go`, `rafttest/network.go` (the goroutine-and-`select` wrapper and its test network; the port, like raft-rs, exposes the `RawNode` API), Go benchmarks, and the TLA+ spec. Anything else left out goes in `PORTING.md` with its reason.
 - No dependencies: what upstream imports (protobuf, `cockroachdb/datadriven`) is written here, only as far as the port needs (message sizes must equal protobuf's encoded sizes, since limits and scenario output depend on them).
 - Where Kova makes a Go shape impossible or awkward, write the Kova way and note the shape in `PORTING.md` (Go shape → Kova shape, one line each).
+- Licence (Apache 2.0 §4(b), §4(c)): a Kova file ported from a Go file, tests included, starts with that file's header verbatim (`// Copyright <year> The etcd Authors` + the Apache 2.0 notice), then `//` and `// Ported to Kova from etcd-io/raft <upstream path>; modified.` (see `src/quorum/joint.kova`). Several Go files in one Kova file: each distinct copyright line, every path. Go file without a header (`voteresult_string.go`, `raft.pb.go`): the `Ported…` line only. In a module's primary file the overview continues the same `//` block (`src/quorum/quorum.kova`): Kova documents a module with that file's first block, so after a blank line it would be lost. Code following another project's code carries its header the same way (`src/datadriven/`: cockroachdb/datadriven); code of our own, none. `LICENSE` is upstream's, unchanged.
 
 ## Kova findings
 

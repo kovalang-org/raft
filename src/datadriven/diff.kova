@@ -1,0 +1,120 @@
+// A line diff for mismatch reports, in unified format (what Go's go-difflib gives the
+// upstream runner): hunks of changes with `context` unchanged lines around them.
+
+import std
+
+enum Op implements std::Equality {
+    Keep,
+    Delete,
+    Insert,
+}
+
+// One step of the edit script; `a` and `b` are the positions in each side before the step.
+struct Edit {
+    op: Op,
+    a: usize,
+    b: usize,
+}
+
+pub fn unified_diff(a: []String, b: []String, context: usize) String {
+    let edits: List<Edit> = edit_script(a, b)
+    var out = ""
+    var k: usize = 0
+    for k < edits.len() {
+        if edits[k].op == Op.Keep {
+            k += 1
+            continue
+        }
+        // A hunk: from `context` lines before this change to `context` lines after the last
+        // change that is at most 2*context unchanged lines from the one before it.
+        let start: usize
+        if k > context {
+            start = k - context
+        } else {
+            start = 0
+        }
+        var end: usize = k + 1  // one past the last change so far
+        var j: usize = k + 1
+        for j < edits.len() && j - end <= 2 * context {
+            if edits[j].op != Op.Keep {
+                end = j + 1
+            }
+            j += 1
+        }
+        var stop: usize = end + context
+        if stop > edits.len() {
+            stop = edits.len()
+        }
+        var a_len: usize = 0
+        var b_len: usize = 0
+        for e in edits[start..<stop] {
+            if e.op != Op.Insert {
+                a_len += 1
+            }
+            if e.op != Op.Delete {
+                b_len += 1
+            }
+        }
+        out->append(
+            "@@ -${range_text(edits[start].a, a_len)} +${range_text(edits[start].b, b_len)} @@\n",
+        )
+        for e in edits[start..<stop] {
+            match e.op {
+                Op.Keep => out->append(" ${a[e.a]}\n")
+                Op.Delete => out->append("-${a[e.a]}\n")
+                Op.Insert => out->append("+${b[e.b]}\n")
+            }
+        }
+        k = stop
+    }
+    return out
+}
+
+// difflib's range: `start,length` (1-based), just `start` for one line, and the line
+// before for none.
+fn range_text(start: usize, length: usize) String {
+    if length == 1 {
+        return "${start + 1}"
+    }
+    if length == 0 {
+        return "${start},0"
+    }
+    return "${start + 1},${length}"
+}
+
+// A shortest edit script from a longest common subsequence.
+fn edit_script(a: []String, b: []String) List<Edit> {
+    let n: usize = a.len()
+    let m: usize = b.len()
+    let w: usize = m + 1
+    // lcs[i*w + j]: length of a longest common subsequence of a[i..] and b[j..].
+    var lcs = List<u32>.filled((n + 1) * w, 0)
+    for i in (0..<n).reversed() {
+        for j in (0..<m).reversed() {
+            if a[i] == b[j] {
+                lcs[i * w + j] = lcs[(i + 1) * w + j + 1] + 1
+            } else if lcs[(i + 1) * w + j] >= lcs[i * w + j + 1] {
+                lcs[i * w + j] = lcs[(i + 1) * w + j]
+            } else {
+                lcs[i * w + j] = lcs[i * w + j + 1]
+            }
+        }
+    }
+    var edits = List<Edit>.new()
+    var i: usize = 0
+    var j: usize = 0
+    for i < n || j < m {
+        if i < n && j < m && a[i] == b[j] {
+            edits->push(Edit{ op: Op.Keep, a: i, b: j })
+            i += 1
+            j += 1
+        } else if i < n && (j == m || lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) {
+            edits->push(Edit{ op: Op.Delete, a: i, b: j })
+            i += 1
+        } else {
+            edits->push(Edit{ op: Op.Insert, a: i, b: j })
+            j += 1
+        }
+    }
+    return edits
+}

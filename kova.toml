@@ -1,0 +1,3 @@
+name = "raft"
+version = "0.1.0"
+public = ["confchange", "datadriven", "quorum", "raftpb", "rafttest", "tracker"]

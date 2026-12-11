@@ -1,0 +1,157 @@
+// Copyright 2018 The Cockroach Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+// implied. See the License for the specific language governing
+// permissions and limitations under the License.
+//
+// Ported to Kova from cockroachdb/datadriven test_data_reader.go and line_scanner.go; modified.
+
+// Reads a scenario file directive by directive, and in rewrite mode copies everything but
+// the expected output to `out`, for the runner to fill in.
+struct Reader {
+    source_name: String,
+    lines: List<String>,
+    // Lines scanned so far; the last one scanned is line number `scanned` (1-based).
+    scanned: usize,
+    record: bool,
+    out: String,
+}
+
+fn Reader.new(source_name: String, text: String, record: bool) Reader {
+    var lines = List<String>.new()
+    for l in text.lines() {
+        lines->push(l.clone())
+    }
+    return Reader{
+        source_name: source_name.clone(),
+        lines: own lines,
+        scanned: 0,
+        record: record,
+        out: "",
+    }
+}
+
+fn (r: mut Reader)->scan() ?String {
+    if r.scanned == r.lines.len() {
+        return null
+    }
+    r.scanned += 1
+    return r.lines[r.scanned - 1].clone()
+}
+
+fn (r: mut Reader)->emit(s: String) {
+    if r.record {
+        r.out->append("${s}\n")
+    }
+}
+
+// The next directive, or null at the end of the file. Panics on a line that doesn't parse.
+fn (r: mut Reader)->next() ?TestData {
+    for let raw = r->scan() {
+        r->emit(raw)
+        // The position of the directive's first line, for messages.
+        let pos: String = "${r.source_name}:${r.scanned}"
+        var line: String = raw.trim().clone()
+        if line.starts_with("#") {
+            // Skip comment lines.
+            continue
+        }
+        // Support wrapping directive lines using \, for example:
+        //   build-scalar \
+        //   vars(int)
+        for line.ends_with("\\") {
+            let next_line: ?String = r->scan()
+            if next_line == null {
+                break
+            }
+            r->emit(next_line)
+            line = "${line.trim_suffix("\\")} ${next_line.trim()}"
+        }
+        let parsed: Directive!ParseError = parse_line(line)
+        if parsed.error != null {
+            panic("${pos}: ${parsed.error}")
+        }
+        if parsed.cmd.len() == 0 {
+            // Nothing to do here.
+            continue
+        }
+        if parsed.cmd == "subtest" {
+            panic("${pos}: subtest directives are not supported")
+        }
+
+        var input = ""
+        var separator = false
+        for let l = r->scan() {
+            if l == "----" {
+                separator = true
+                break
+            }
+            r->emit(l)
+            input->append("${l}\n")
+        }
+        let expected: String
+        if separator {
+            expected = r->read_expected()
+        } else {
+            expected = ""
+        }
+        return TestData{
+            pos: own pos,
+            cmd: own parsed.cmd,
+            cmd_args: own parsed.cmd_args,
+            input: input.trim().clone(),
+            expected: own expected,
+            rewrite: r.record,
+        }
+    }
+    return null
+}
+
+// Reads the expected output after a `----` line: up to the first blank line, or, when it
+// starts with a second `----`, up to the next pair of `----` lines (output with blank lines).
+fn (r: mut Reader)->read_expected() String {
+    var buf = ""
+    var line: String = r->scan() ?? ""
+    if line == "----" {
+        // Look for two successive lines of "----" before terminating.
+        for let l = r->scan() {
+            if l == "----" {
+                let l2: ?String = r->scan()
+                if l2 != null {
+                    if l2 == "----" {
+                        // Read the following blank line (if we don't do this, we will emit
+                        // an extra blank line when rewriting).
+                        let after: ?String = r->scan()
+                        if after != null && after != "" {
+                            let at: String = "${r.source_name}:${r.scanned}"
+                            panic("${at}: non-blank line after end of double ---- separator section")
+                        }
+                        break
+                    }
+                    buf->append("${l}\n${l2}\n")
+                    continue
+                }
+            }
+            buf->append("${l}\n")
+        }
+        return buf
+    }
+    // Terminate on first blank line.
+    for line.trim().len() > 0 {
+        buf->append("${line}\n")
+        let next_line: ?String = r->scan()
+        if next_line == null {
+            break
+        }
+        line = own next_line
+    }
+    return buf
+}

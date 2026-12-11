@@ -1,0 +1,173 @@
+import std::testing
+
+// Echoes the directive back: its full command, then its input.
+struct Echo implements Handler {}
+
+fn (_: mut Echo)->handle(d: TestData) String {
+    return "${d}"
+}
+
+// Returns each directive's input with its blank lines kept: `----` `----` output.
+struct Verbatim implements Handler {}
+
+fn (_: mut Verbatim)->handle(d: TestData) String {
+    return d.input.replace_all("|", "")
+}
+
+test "parse_line: arguments" {
+    let d: Directive = try parse_line("  add-nodes 1 voters=(1,2, 3) index=5 x= y=(a, (b,c), d)  ")
+    testing::expect_eq(d.cmd, "add-nodes")
+    testing::expect_eq(
+        d.cmd_args,
+        List<CmdArg>.from([
+            CmdArg{ key: "1", vals: List<String>.new() },
+            CmdArg{ key: "voters", vals: List<String>.from(["1", "2", "3"]) },
+            CmdArg{ key: "index", vals: List<String>.from(["5"]) },
+            CmdArg{ key: "x", vals: List<String>.from([""]) },
+            CmdArg{ key: "y", vals: List<String>.from(["a", "(b,c)", "d"]) },
+        ]),
+    )
+}
+
+test "parse_line: empty line" {
+    let d: Directive = try parse_line("   ")
+    testing::expect_eq(d.cmd, "")
+    testing::expect_eq(d.cmd_args.len(), 0)
+}
+
+test "parse_line: errors name the column" {
+    testing::expect_err(parse_line("cmd a=(1,2"), ParseError{ column: 7, line: "cmd a=(1,2" })
+    testing::expect_err(parse_line("cmd =x"), ParseError{ column: 5, line: "cmd =x" })
+}
+
+test "full_cmd writes arguments back" {
+    let d = TestData{
+        pos: "",
+        cmd: "c",
+        cmd_args: (try parse_line("c a b=1 d=(2,3)")).cmd_args.clone(),
+        input: "in",
+        expected: "",
+        rewrite: false,
+    }
+    testing::expect_eq(d.full_cmd(), "c a b=1 d=(2, 3)")
+    testing::expect_eq("${d}", "c a b=1 d=(2, 3)\nin\n")
+}
+
+test "scan helpers" {
+    let d = TestData{
+        pos: "f:1",
+        cmd: "c",
+        cmd_args: (try parse_line("c n=7 b=true s=x l=(1, f)")).cmd_args.clone(),
+        input: "",
+        expected: "",
+        rewrite: false,
+    }
+    testing::expect_eq(d.scan_u64("n"), 7)
+    testing::expect_eq(d.scan_usize("n"), 7)
+    testing::expect_eq(d.scan_i64("n"), 7)
+    testing::expect(d.scan_bool("b"))
+    testing::expect_eq(d.scan_string("s"), "x")
+    testing::expect(d.has_arg("l"))
+    testing::expect(!d.has_arg("m"))
+    let l: ?CmdArg = d.arg("l")
+    if l == null {
+        panic("expected argument l")
+    }
+    testing::expect_eq(l.scan_u64(0), 1)
+    testing::expect(!l.scan_bool(1))
+}
+
+test "scan of a missing argument panics" panics "f:1: missing argument: m" {
+    let d = TestData{
+        pos: "f:1",
+        cmd: "c",
+        cmd_args: List<CmdArg>.new(),
+        input: "",
+        expected: "",
+        rewrite: false,
+    }
+    d.scan_u64("m")
+}
+
+const SCENARIO: String = """
+    # A comment, then a directive with input.
+    echo a=1 \\
+      b=(2, 3)
+    line one
+    line two
+    ----
+    echo a=1 b=(2, 3)
+    line one
+    line two
+
+    # No input, no output.
+    noop
+    ----
+
+    # Output with a blank line.
+    verbatim
+    x
+    |
+    y
+    ----
+    ----
+    x
+
+    y
+    ----
+    ----
+
+    """
+
+// Runs echo directives with Echo and verbatim/noop ones with Verbatim.
+struct Mixed implements Handler {}
+
+fn (_: mut Mixed)->handle(d: TestData) String {
+    if d.cmd == "echo" {
+        var e = Echo{}
+        return e->handle(d)
+    }
+    var v = Verbatim{}
+    return v->handle(d)
+}
+
+test "run_test_from_string: comments, continuations, input, blank-line output" {
+    var h = Mixed{}
+    run_test_from_string(SCENARIO, mut h)
+}
+
+test "rewrite gives the file back" {
+    var h = Mixed{}
+    testing::expect_eq(run_test_internal("s", SCENARIO, mut h, true), SCENARIO)
+}
+
+test "rewrite fills in expected output" {
+    var h = Mixed{}
+    let bare: String = "echo\nin\n----\nstale\n\nverbatim\na\n|\nb\n----\n"
+    let want: String = "echo\nin\n----\necho\nin\n\nverbatim\na\n|\nb\n----\n----\na\n\nb\n----\n----\n"
+    testing::expect_eq(run_test_internal("s", bare, mut h, true), want)
+}
+
+test "a mismatch panics with the position" panics "<string>:1: output didn't match expected" {
+    var h = Echo{}
+    run_test_from_string("echo\n----\nnot this\n", mut h)
+}
+
+test "has_blank_line" {
+    testing::expect(has_blank_line("a\n\nb\n"))
+    testing::expect(has_blank_line("a\n \t\nb\n"))
+    testing::expect(has_blank_line("\na\n"))
+    testing::expect(!has_blank_line("a\nb\n"))
+    testing::expect(!has_blank_line("a\n "))
+}
+
+test "unified_diff" {
+    let a: [8]String = ["1", "2", "3", "4", "5", "6", "7", "8"]
+    let b: [8]String = ["1", "2", "3", "4", "5", "six", "7", "8"]
+    testing::expect_eq(unified_diff(a, b, 2), "@@ -4,5 +4,5 @@\n 4\n 5\n-6\n+six\n 7\n 8\n")
+    let c: [2]String = ["1", "8"]
+    testing::expect_eq(unified_diff(a, c, 1), "@@ -1,8 +1,2 @@\n 1\n-2\n-3\n-4\n-5\n-6\n-7\n 8\n")
+    testing::expect_eq(unified_diff(c, c, 3), "")
+    let none: [0]String = []
+    testing::expect_eq(unified_diff(none, c, 3), "@@ -0,0 +1,2 @@\n+1\n+8\n")
+}

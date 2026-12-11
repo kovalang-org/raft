@@ -1,0 +1,67 @@
+# Porting notes
+
+How this port of [etcd-io/raft](https://github.com/etcd-io/raft) at `2acdff9d79e3` differs in shape from the Go. Layout, file names, test names and how to run the tests: `AGENTS.md` "Build and test". Upstream's code is Copyright The etcd Authors under the Apache License 2.0 (`LICENSE`); `src/datadriven/` follows cockroachdb/datadriven v1.0.3, Copyright The Cockroach Authors, same licence; each ported file keeps its Go file's header (`AGENTS.md` "Porting rules").
+
+## Go shape → Kova shape
+
+General (every module):
+
+- Exported name → `pub`; unexported → no `pub`. Types keep their names (`mapAckIndexer` → `MapAckIndexer`), functions, methods and fields become snake_case (`CommittedIndex` → `committed_index`).
+- `String() string` → `implements std::Format`, so `${x}` prints upstream's text.
+- `(T, bool)` → `?T`; `(T, error)` → `T!E`.
+- `map[K]struct{}` → `Set<K>`. Go's random map order → Kova's insertion order; output that depends on order sorts, as upstream does.
+- A named type with methods over a map or array → a struct holding it (`MajorityConfig map[uint64]struct{}` → `MajorityConfig{ ids: Set<u64> }`).
+- A function whose first parameter is the module's own type → a method, which Kova requires (`attach`): `alternativeMajorityCommittedIndex(c, l)` → `c.alternative_majority_committed_index(l)`.
+- A named integer type whose only method is `String` → a `type` alias plus a free function (`Index` → `type Index = u64`, `index_string`).
+- Typed `iota` constants → an `enum`; its `Format` prints upstream's `String` text. Variant names: each module's section.
+- An interface value is only ever a parameter (`l: AckedIndexer`); Kova doesn't store one in a field or local.
+- `t.Fatalf` / `require.*` → `panic("…")` / `testing::expect_eq`, `testing::expect`. A table test or `t.Run` subtests → a loop inside one test named as the Go function.
+- `testing/quick` → a loop over `random::PredictableGenerator` with a fixed seed and upstream's `MaxCount`.
+- `package raft_test` (`interaction_test.go`, which imports `rafttest`) → the test lives in `src/rafttest/`: a test file's imports count for its module's import cycles.
+
+datadriven (`github.com/cockroachdb/datadriven`):
+
+- `datadriven.Walk(t, "testdata", …)` → one test per file (`TestDataDriven/<file>`) plus one checking that `datadriven::files("testdata", io)` is that list.
+- `RunTest(t, path, func(t, d) string)` → `datadriven::run_test(path, mut h, io)`, `h` implementing `datadriven::Handler`; a mismatch panics with a diff.
+- Its log of the directive a handler panicked or failed in (`recover`) → each directive's `file:line: command` on stderr before it runs; `kova test` shows a failed test's stderr, so the last line names the directive.
+- `-rewrite` flag → `DATADRIVEN_REWRITE=1` in the environment (`kova test` passes no flags to tests).
+- `arg.Scan(t, i, &v)` → `arg.scan_u64(i)`, `scan_usize`, `scan_i64`, `scan_bool`, `scan_string`; `d.ScanArgs(t, key, &v)` → `d.scan_u64(key)` and the same set; `d.Arg(key)` → `d.arg(key) ?CmdArg`.
+
+quorum:
+
+- `VotePending`, `VoteLost`, `VoteWon` → `VoteResult.Pending`, `.Lost`, `.Won` (the `Vote` prefix only kept Go's package-level names apart).
+- `JointConfig [2]MajorityConfig` → struct with `incoming` (`[0]`) and `outgoing` (`[1]`).
+- `JointConfig.IDs() map[uint64]struct{}` → `ids() Set<u64>`.
+- `CommittedIndex`'s `[7]uint64` stack buffer → `[7]u64` sliced to `n`, a `List` above 7, as upstream.
+
+raftpb:
+
+tracker:
+
+confchange:
+
+raft (root):
+
+rafttest:
+
+## Not ported
+
+- `node.go`, `rafttest/node.go`, `rafttest/network.go` and their tests (`node_test.go`, `node_util_test.go`, `rafttest/node_test.go`, `rafttest/network_test.go`): the goroutine wrapper; the API is `RawNode`, as in raft-rs.
+- Go benchmarks: `node_bench_test.go`, `quorum/bench_test.go`, `rafttest/node_bench_test.go`, the `Benchmark*` functions in other test files.
+- The TLA+ spec (`tla/`).
+- datadriven: `subtest` directives (a clear panic), `Retry`, `MaybeScanArgs`, `ClearResults`, verbose logging: upstream's raft doesn't use them.
+- quorum: `VoteResult`'s `VoteResult(n)` text for values outside the enum (an enum has none).
+
+## Line counts
+
+Non-blank lines without the licence header (Go from each file's `package` line, Kova after its `Ported to Kova` line), files not ported left out. `tools/line-counts.sh` prints this table.
+
+| Package | Go | Kova | Go tests | Kova tests |
+|---|---:|---:|---:|---:|
+| raft | 4442 | 4 | 7517 | 0 |
+| raftpb | 1352 | 2 | 185 | 0 |
+| quorum | 274 | 270 | 404 | 415 |
+| tracker | 664 | 1 | 396 | 0 |
+| confchange | 502 | 2 | 342 | 0 |
+| rafttest | 1304 | 2 | 0 | 0 |
+| datadriven (cockroachdb/datadriven, not upstream) | – | 605 | – | 150 |

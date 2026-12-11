@@ -1,0 +1,4 @@
+// Package raft is the Raft consensus algorithm's decision logic, as etcd-io/raft
+// (https://github.com/etcd-io/raft): it takes messages and ticks and returns what to persist,
+// send and apply, with no network or disk of its own. The API is `RawNode`. Upstream's
+// `doc.go` is the guide to it.

@@ -1,0 +1,87 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft quorum/joint.go; modified.
+
+import std
+
+// JointConfig is a configuration of two groups of (possibly overlapping)
+// majority configurations. Decisions require the support of both majorities.
+// Go's `[2]MajorityConfig`: `incoming` is `[0]`, `outgoing` is `[1]`.
+pub struct JointConfig implements std::Equality, std::Format {
+    pub incoming: MajorityConfig,
+    pub outgoing: MajorityConfig,
+}
+
+pub fn JointConfig.new() JointConfig {
+    return JointConfig{ incoming: MajorityConfig.new(), outgoing: MajorityConfig.new() }
+}
+
+pub fn (c: JointConfig).format(out: mut String) {
+    c.incoming.format(mut out)
+    if c.outgoing.ids.len() > 0 {
+        out->append("&&")
+        c.outgoing.format(mut out)
+    }
+}
+
+// IDs returns a newly initialized set representing the set of voters present
+// in the joint configuration.
+pub fn (c: JointConfig).ids() Set<u64> {
+    var m = Set<u64>.new()
+    for id in c.incoming.ids.items() {
+        m->add(id)
+    }
+    for id in c.outgoing.ids.items() {
+        m->add(id)
+    }
+    return m
+}
+
+// Describe returns a (multi-line) representation of the commit indexes for the
+// given lookuper.
+pub fn (c: JointConfig).describe(l: AckedIndexer) String {
+    return MajorityConfig{ ids: c.ids() }.describe(l)
+}
+
+// CommittedIndex returns the largest committed index for the given joint
+// quorum. An index is jointly committed if it is committed in both constituent
+// majorities.
+pub fn (c: JointConfig).committed_index(l: AckedIndexer) Index {
+    let idx0: Index = c.incoming.committed_index(l)
+    let idx1: Index = c.outgoing.committed_index(l)
+    if idx0 < idx1 {
+        return idx0
+    }
+    return idx1
+}
+
+// VoteResult takes a mapping of voters to yes/no (true/false) votes and returns
+// a result indicating whether the vote is pending, lost, or won. A joint quorum
+// requires both majority quorums to vote in favor.
+pub fn (c: JointConfig).vote_result(votes: Map<u64, bool>) VoteResult {
+    let r1: VoteResult = c.incoming.vote_result(votes)
+    let r2: VoteResult = c.outgoing.vote_result(votes)
+
+    if r1 == r2 {
+        // If they agree, return the agreed state.
+        return r1
+    }
+    if r1 == VoteResult.Lost || r2 == VoteResult.Lost {
+        // If either config has lost, loss is the only possible outcome.
+        return VoteResult.Lost
+    }
+    // One side won, the other one is pending, so the whole outcome is.
+    return VoteResult.Pending
+}

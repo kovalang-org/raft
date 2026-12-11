@@ -1,0 +1,111 @@
+// Copyright 2019 The Cockroach Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+// implied. See the License for the specific language governing
+// permissions and limitations under the License.
+//
+// Ported to Kova from cockroachdb/datadriven line_parser.go; modified.
+
+import std
+
+// A directive line that doesn't parse.
+pub struct ParseError implements std::Error, std::Equality, std::Format {
+    pub column: usize,
+    pub line: String,
+}
+
+pub fn (e: ParseError).format(out: mut String) {
+    out->append("cannot parse directive at column ${e.column}: ${e.line}")
+}
+
+// A parsed directive line: the command and its arguments.
+pub struct Directive implements std::Equality {
+    pub cmd: String,
+    pub cmd_args: List<CmdArg>,
+}
+
+// Parses a directive line of the form
+//
+//     <command> [arg | arg=val | arg=(val1, val2, ...)]...
+//
+// An empty (or all-space) line gives an empty command. Values in parentheses may nest
+// parentheses; only top-level commas split them.
+pub fn parse_line(text: String) Directive!ParseError {
+    let line: String = text.trim()
+    var d = Directive{ cmd: "", cmd_args: List<CmdArg>.new() }
+    if line.len() == 0 {
+        return d
+    }
+    // `p` is where the rest of the line starts, as Go's `line` after each cut.
+    var p: usize = until(line, 0, false)
+    d.cmd = line[..<p].clone()
+    p = skip_space(line, p)
+    for p < line.len() {
+        let key_end: usize = until(line, p, true)
+        if key_end == p {
+            return ParseError{ column: p + 1, line: line.clone() }
+        }
+        var arg = CmdArg{ key: line[p..<key_end].clone(), vals: List<String>.new() }
+        p = key_end
+        if p < line.len() && line[p] == '=' {
+            p += 1
+            if p == line.len() || line[p] == ' ' {
+                arg.vals->push("")
+            } else if line[p] != '(' {
+                let val_end: usize = until(line, p, false)
+                arg.vals->push(line[p..<val_end].clone())
+                p = val_end
+            } else {
+                var pos: usize = p + 1
+                var nest_level: usize = 1
+                var last_val_start: usize = pos
+                for nest_level > 0 {
+                    if pos == line.len() {
+                        return ParseError{ column: p + 1, line: line.clone() }
+                    }
+                    let b: u8 = line[pos]
+                    pos += 1
+                    if b == ',' && nest_level == 1 {
+                        arg.vals->push(line[last_val_start..<(pos - 1)].clone())
+                        for pos < line.len() && line[pos] == ' ' {
+                            pos += 1
+                        }
+                        last_val_start = pos
+                    } else if b == '(' {
+                        nest_level += 1
+                    } else if b == ')' {
+                        nest_level -= 1
+                    }
+                }
+                arg.vals->push(line[last_val_start..<(pos - 1)].clone())
+                p = pos
+            }
+        }
+        d.cmd_args->push(own arg)
+        p = skip_space(line, p)
+    }
+    return d
+}
+
+// The position of the first space at or after `from` (or `=` too, with `or_equals`), else
+// the end of the line.
+fn until(line: String, from: usize, or_equals: bool) usize {
+    for i in from..<line.len() {
+        if line[i] == ' ' || (or_equals && line[i] == '=') {
+            return i
+        }
+    }
+    return line.len()
+}
+
+fn skip_space(line: String, from: usize) usize {
+    return line.len() - line[from..].trim_start().len()
+}

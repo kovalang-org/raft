@@ -1,0 +1,327 @@
+// Copyright 2018 The Cockroach Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+// implied. See the License for the specific language governing
+// permissions and limitations under the License.
+//
+// Ported to Kova from cockroachdb/datadriven datadriven.go; modified.
+//
+// Package datadriven runs scenario files: a port of what upstream uses of
+// github.com/cockroachdb/datadriven (v1.0.3).
+//
+// A file is a sequence of directives:
+//
+//     # A comment.
+//     <command> [arg | arg=val | arg=(val1, val2, ...)]...
+//     <input to the command, any number of lines>
+//     ----
+//     <expected output, up to the first blank line>
+//
+// Expected output holding blank lines sits between `----` `----` lines and ends with
+// `----` `----` and a blank line. A directive line ending in `\` continues on the next.
+//
+// `run_test` hands each directive to a `Handler` and compares what it returns with the
+// expected output; the first mismatch panics with a diff. With the environment variable
+// `DATADRIVEN_REWRITE=1`, it writes the file back with the handler's output instead.
+import std
+import std::env
+import std::fs
+import std::stderr
+
+// One argument of a directive: `key`, `key=val` or `key=(val1, val2)`.
+pub struct CmdArg implements std::Equality, std::Format {
+    pub key: String,
+    pub vals: List<String>,
+}
+
+// One directive of a scenario file.
+pub struct TestData implements std::Format {
+    // Position of the directive (`file:line`), for messages.
+    pub pos: String,
+    // The command; the first word of the directive line.
+    pub cmd: String,
+    // The arguments after the command.
+    pub cmd_args: List<CmdArg>,
+    // The lines between the directive and `----`, trimmed.
+    pub input: String,
+    // The expected output; ends in a newline unless empty.
+    pub expected: String,
+    // Whether the file is being rewritten rather than checked.
+    pub rewrite: bool,
+}
+
+// What runs each directive and returns its output.
+pub interface Handler {
+    fn (h: mut Self)->handle(d: TestData) String
+}
+
+// Largest scenario file read.
+const MAX_FILE_SIZE: usize = 16 << 20
+
+const REWRITE_ENV: String = "DATADRIVEN_REWRITE"
+
+// Runs the scenario file at `path` against `h`: panics at the first directive whose output
+// differs from the expected one. Rewrites the file instead when `DATADRIVEN_REWRITE=1`.
+pub fn run_test(path: String, h: mut Handler, io: std::Io) !std::IoError {
+    var file = try fs::FileReader.open(path, io)
+    let text: String = try file->read_all(MAX_FILE_SIZE, io)
+    let rewrite: bool = env::get(REWRITE_ENV, io) == "1"
+    var r = Reader.new(path, text, rewrite)
+    for let d = r->next() {
+        // Go's runner names the directive a handler panicked in; a Kova panic can't be
+        // caught, so each directive is announced on stderr, which `kova test` shows only
+        // for a failed test: the last line is the directive that failed.
+        stderr::print("${d.pos}: ${d.full_cmd()}\n", io)
+        r->run_directive(d, mut h)
+    }
+    let rewritten: String = (own r).rewritten()
+    if rewrite && rewritten != text {
+        var draft = try fs::Draft.open(path, io)
+        try draft->write(rewritten, io)
+        try (own draft).finish(io)
+    }
+}
+
+// Runs scenario text held in a string; as `run_test`, without rewriting.
+pub fn run_test_from_string(input: String, h: mut Handler) {
+    run_test_internal("<string>", input, mut h, false)
+}
+
+// The rewritten file text in rewrite mode, else "".
+fn run_test_internal(source_name: String, text: String, h: mut Handler, rewrite: bool) String {
+    var r = Reader.new(source_name, text, rewrite)
+    for let d = r->next() {
+        r->run_directive(d, mut h)
+    }
+    return (own r).rewritten()
+}
+
+// The rewritten file text in rewrite mode, else "".
+fn (r: own Reader).rewritten() String {
+    if !r.record {
+        return ""
+    }
+    var data: String = own r.out
+    // Remove any trailing blank line.
+    if data.len() > 2 && data.ends_with("\n\n") {
+        data->keep_first(data.len() - 1)
+    }
+    return data
+}
+
+fn (r: mut Reader)->run_directive(d: TestData, h: mut Handler) {
+    var actual: String = h->handle(d)
+    if actual.len() > 0 && !actual.ends_with("\n") {
+        actual->append("\n")
+    }
+    if r.record {
+        r->emit("----")
+        if has_blank_line(actual) {
+            r->emit("----")
+            r.out->append(actual)
+            r->emit("----")
+            r->emit("----")
+            r->emit("")
+        } else {
+            r->emit(actual)
+        }
+        return
+    }
+    if d.expected != actual {
+        panic("${d.mismatch_report(actual)}")
+    }
+}
+
+fn (d: TestData).mismatch_report(actual: String) String {
+    var out = "${d.pos}: output didn't match expected\n${indent_lines("${d}")}"
+    var expected_lines = List<String>.new()
+    for l in d.expected.lines() {
+        expected_lines->push(l.clone())
+    }
+    if expected_lines.len() > 5 {
+        var actual_lines = List<String>.new()
+        for l in actual.lines() {
+            actual_lines->push(l.clone())
+        }
+        let diff: String = unified_diff(expected_lines, actual_lines, 5)
+        out->append("diff (- expected, + found):\n${indent_lines(diff)}")
+        return out
+    }
+    out->append("expected:\n${indent_lines(d.expected)}found:\n${indent_lines(actual)}")
+    return out
+}
+
+// Whether a line of `s` (ended by a newline) is empty or only spaces and tabs.
+fn has_blank_line(s: String) bool {
+    var blank = true
+    for b in s.bytes() {
+        if b == '\n' {
+            if blank {
+                return true
+            }
+            blank = true
+        } else if b != ' ' && b != '\t' {
+            blank = false
+        }
+    }
+    return false
+}
+
+fn indent_lines(s: String) String {
+    var out = ""
+    for i, l in s.split("\n") {
+        if i > 0 {
+            out->append("\n")
+        }
+        if l.len() > 0 {
+            out->append("  ${l}")
+        }
+    }
+    return out
+}
+
+// The names of the scenario files in `dir`, sorted, skipping editor temporary files
+// (`.x`, `x~`, `#x#`).
+pub fn files(dir: String, io: std::Io) List<String>!std::IoError {
+    var names = List<String>.new()
+    let entries: List<fs::DirEntry> = try fs::readdir(dir, io) ?? List<fs::DirEntry>.new()
+    for e in entries {
+        let temp: bool = (
+            e.name.starts_with(".")
+            || e.name.ends_with("~")
+            || (e.name.starts_with("#") && e.name.ends_with("#"))
+        )
+        if !temp {
+            names->push(e.name.clone())
+        }
+    }
+    return names
+}
+
+// The command and its arguments as written: `cmd key=val key=(a, b)`.
+pub fn (d: TestData).full_cmd() String {
+    var out: String = d.cmd.clone()
+    for arg in d.cmd_args {
+        out->append(" ${arg}")
+    }
+    return out
+}
+
+// The directive and its input, one line each.
+pub fn (d: TestData).format(out: mut String) {
+    out->append(d.full_cmd())
+    out->append("\n")
+    if d.input.len() > 0 {
+        out->append("${d.input}\n")
+    }
+}
+
+pub fn (d: TestData).has_arg(key: String) bool {
+    return d.arg(key) != null
+}
+
+// The first argument named `key`.
+pub fn (d: TestData).arg(key: String) ?CmdArg in d {
+    for a in d.cmd_args {
+        if a.key == key {
+            return a
+        }
+    }
+    return null
+}
+
+// The single value of argument `key`; panics when it is missing or has another number of
+// values. Go's `d.ScanArgs(t, key, &v)` with a scalar `v`.
+pub fn (d: TestData).scan_string(key: String) String in d {
+    return d.single_arg(key).scan_string(0)
+}
+
+pub fn (d: TestData).scan_u64(key: String) u64 {
+    return d.single_arg(key).scan_u64(0)
+}
+
+pub fn (d: TestData).scan_usize(key: String) usize {
+    return d.single_arg(key).scan_usize(0)
+}
+
+pub fn (d: TestData).scan_i64(key: String) i64 {
+    return d.single_arg(key).scan_i64(0)
+}
+
+pub fn (d: TestData).scan_bool(key: String) bool {
+    return d.single_arg(key).scan_bool(0)
+}
+
+fn (d: TestData).single_arg(key: String) CmdArg in d {
+    let a: ?CmdArg = d.arg(key)
+    if a == null {
+        panic("${d.pos}: missing argument: ${key}")
+    }
+    if a.vals.len() != 1 {
+        panic("${d.pos}: ${key}: expected 1 value, has ${a.vals.len()}")
+    }
+    return a
+}
+
+// `key`, `key=val` or `key=(val1, val2)`.
+pub fn (a: CmdArg).format(out: mut String) {
+    match a.vals.len() {
+        0 => out->append(a.key)
+        1 => out->append("${a.key}=${a.vals[0]}")
+        _ => out->append("${a.key}=(${a.vals.join(", ")})")
+    }
+}
+
+// Value `i`, trimmed; panics when there is none. Go's `arg.Scan(t, i, &s)` with a string.
+pub fn (a: CmdArg).scan_string(i: usize) String in a {
+    return a.val(i)
+}
+
+pub fn (a: CmdArg).scan_u64(i: usize) u64 {
+    let v: ?u64 = u64.parse(a.val(i))
+    if v == null {
+        panic("${a.key}: cannot parse ${a.val(i)} as u64")
+    }
+    return v
+}
+
+pub fn (a: CmdArg).scan_usize(i: usize) usize {
+    let v: ?usize = usize.parse(a.val(i))
+    if v == null {
+        panic("${a.key}: cannot parse ${a.val(i)} as usize")
+    }
+    return v
+}
+
+pub fn (a: CmdArg).scan_i64(i: usize) i64 {
+    let v: ?i64 = i64.parse(a.val(i))
+    if v == null {
+        panic("${a.key}: cannot parse ${a.val(i)} as i64")
+    }
+    return v
+}
+
+// Go's strconv.ParseBool: 1, t, T, TRUE, true, True; 0, f, F, FALSE, false, False.
+pub fn (a: CmdArg).scan_bool(i: usize) bool {
+    let s: String = a.val(i)
+    match s {
+        "1", "t", "T", "TRUE", "true", "True" => return true
+        "0", "f", "F", "FALSE", "false", "False" => return false
+        _ => panic("${a.key}: cannot parse ${s} as bool")
+    }
+}
+
+fn (a: CmdArg).val(i: usize) String in a {
+    if i >= a.vals.len() {
+        panic("cannot scan index ${i} of key ${a.key}")
+    }
+    return a.vals[i].trim()
+}
