@@ -1,0 +1,525 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft util_test.go; modified.
+
+import std::ascii
+import std::testing
+import raft::raftpb
+
+fn test_formatter(data: []u8) String {
+    return ascii::upper(String.over(data))
+}
+
+fn bytes(s: String) List<u8> {
+    return List<u8>.from(s)
+}
+
+test "TestDescribeEntry" {
+    let e = raftpb::Entry{
+        term: 1,
+        index: 2,
+        type: raftpb::EntryType.Normal,
+        data: bytes("hello\x00world"),
+    }
+    testing::expect_eq(describe_entry(e, null), "1/2 EntryNormal \"hello\\x00world\"")
+    testing::expect_eq(describe_entry(e, test_formatter), "1/2 EntryNormal HELLO\x00WORLD")
+}
+
+test "TestDescribeSnapshot" {
+    let snap = raftpb::Snapshot{
+        metadata: raftpb::SnapshotMetadata{
+            conf_state: raftpb::ConfState{
+                voters: List<u64>.from([1, 2]),
+                learners: List<u64>.from([4]),
+                voters_outgoing: List<u64>.from([1, 3]),
+                learners_next: List<u64>.from([3]),
+                auto_leave: true,
+            },
+            index: 5,
+            term: 2,
+        },
+        ..
+    }
+    testing::expect_eq(
+        describe_snapshot(snap),
+        "Index:5 Term:2 ConfState:Voters:[1 2] VotersOutgoing:[1 3] Learners:[4] LearnersNext:[3] AutoLeave:true",
+    )
+
+    // A Snapshot is described as an empty one when it has an empty Metadata or ConfState.
+    let empty: String = "Index:0 Term:0 ConfState:Voters:[] VotersOutgoing:[] Learners:[] LearnersNext:[] AutoLeave:false"
+    testing::expect_eq(describe_snapshot(raftpb::Snapshot.new()), empty)
+    testing::expect_eq(
+        describe_conf_state(raftpb::ConfState.new()),
+        "Voters:[] VotersOutgoing:[] Learners:[] LearnersNext:[] AutoLeave:false",
+    )
+
+    var m = raftpb::Message.new()
+    m.type = raftpb::MessageType.MsgSnap
+    m.to = 2
+    m.from = 1
+    m.term = 2
+    var md = raftpb::SnapshotMetadata.new()
+    md.index = 5
+    md.term = 2
+    m.snapshot = raftpb::Snapshot{ metadata: own md, .. }
+    testing::expect_eq(
+        describe_message(m, null),
+        "1->2 MsgSnap Term:2 Log:0/0\n  Snapshot: Index:5 Term:2 ConfState:Voters:[] VotersOutgoing:[] Learners:[] LearnersNext:[] AutoLeave:false",
+    )
+}
+
+struct MsgCase {
+    msgt: raftpb::MessageType,
+    want: bool,
+}
+
+test "TestIsLocalMsg" {
+    let tests: [23]MsgCase = [
+        MsgCase{ msgt: raftpb::MessageType.MsgHup, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgBeat, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgUnreachable, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgSnapStatus, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgCheckQuorum, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgTransferLeader, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgProp, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgApp, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgAppResp, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgVote, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgVoteResp, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgSnap, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgHeartbeat, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgHeartbeatResp, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgTimeoutNow, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgReadIndex, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgReadIndexResp, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgPreVote, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgPreVoteResp, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgStorageAppend, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgStorageAppendResp, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgStorageApply, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgStorageApplyResp, want: true },
+    ]
+    for tt in tests {
+        if is_local_msg(tt.msgt) != tt.want {
+            panic("${tt.msgt}: is_local_msg = ${!tt.want}, want ${tt.want}")
+        }
+    }
+}
+
+test "TestIsResponseMsg" {
+    let tests: [23]MsgCase = [
+        MsgCase{ msgt: raftpb::MessageType.MsgHup, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgBeat, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgUnreachable, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgSnapStatus, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgCheckQuorum, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgTransferLeader, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgProp, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgApp, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgAppResp, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgVote, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgVoteResp, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgSnap, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgHeartbeat, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgHeartbeatResp, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgTimeoutNow, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgReadIndex, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgReadIndexResp, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgPreVote, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgPreVoteResp, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgStorageAppend, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgStorageAppendResp, want: true },
+        MsgCase{ msgt: raftpb::MessageType.MsgStorageApply, want: false },
+        MsgCase{ msgt: raftpb::MessageType.MsgStorageApplyResp, want: true },
+    ]
+    for i, tt in tests {
+        if is_response_msg(tt.msgt) != tt.want {
+            panic("#${i}: is_response_msg(${tt.msgt}) = ${!tt.want}, want ${tt.want}")
+        }
+    }
+}
+
+// The tests below are the port's own: shapes the scenario files print that upstream's
+// unit tests don't cover, with the expected text taken from those files.
+
+fn msg(from: u64, to: u64, t: raftpb::MessageType, term: u64) raftpb::Message {
+    var m = raftpb::Message.new()
+    m.from = from
+    m.to = to
+    m.type = t
+    m.term = term
+    return m
+}
+
+fn entry(term: u64, index: u64, data: String) raftpb::Entry {
+    return raftpb::Entry{ term: term, index: index, data: bytes(data), .. }
+}
+
+test "describe message: targets, reject, commit, vote, entries and responses" {
+    var vote: raftpb::Message = msg(1, 3, raftpb::MessageType.MsgVoteResp, 2)
+    vote.reject = true
+    vote.reject_hint = 0
+    testing::expect_eq(
+        describe_message(vote, null),
+        "1->3 MsgVoteResp Term:2 Log:0/0 Rejected (Hint: 0)",
+    )
+
+    // probe_and_replicate.txt
+    var app: raftpb::Message = msg(1, 2, raftpb::MessageType.MsgApp, 8)
+    app.log_term = 6
+    app.index = 19
+    app.commit = 18
+    app.entries->push(entry(6, 20, "prop_6_20"))
+    app.entries->push(entry(8, 21, ""))
+    testing::expect_eq(describe_message(app, null), """
+        1->2 MsgApp Term:8 Log:6/19 Commit:18 Entries:[
+          6/20 EntryNormal "prop_6_20"
+          8/21 EntryNormal ""
+        ]
+        """)
+
+    // async_storage_writes.txt
+    var append: raftpb::Message = msg(
+        1,
+        LOCAL_APPEND_THREAD,
+        raftpb::MessageType.MsgStorageAppend,
+        1,
+    )
+    append.commit = 10
+    append.vote = 1
+    append.responses->push(msg(1, 1, raftpb::MessageType.MsgVoteResp, 1))
+    testing::expect_eq(describe_message(append, null), """
+        1->AppendThread MsgStorageAppend Term:1 Log:0/0 Commit:10 Vote:1 Responses:[
+          1->1 MsgVoteResp Term:1 Log:0/0
+        ]
+        """)
+
+    var apply: raftpb::Message = msg(1, LOCAL_APPLY_THREAD, raftpb::MessageType.MsgStorageApply, 0)
+    apply.entries->push(entry(1, 11, ""))
+    var apply_resp: raftpb::Message = msg(
+        LOCAL_APPLY_THREAD,
+        1,
+        raftpb::MessageType.MsgStorageApplyResp,
+        0,
+    )
+    apply_resp.entries->push(entry(1, 11, ""))
+    apply.responses->push(own apply_resp)
+    testing::expect_eq(describe_message(apply, null), """
+        1->ApplyThread MsgStorageApply Term:0 Log:0/0 Entries:[1/11 EntryNormal ""] Responses:[
+          ApplyThread->1 MsgStorageApplyResp Term:0 Log:0/0 Entries:[1/11 EntryNormal ""]
+        ]
+        """)
+
+    // A nested response with several entries indents them under it; ids print in hex.
+    var outer: raftpb::Message = msg(NONE, 26, raftpb::MessageType.MsgStorageAppend, 0)
+    var inner: raftpb::Message = msg(1, 2, raftpb::MessageType.MsgApp, 1)
+    inner.entries->push(entry(1, 1, "a"))
+    inner.entries->push(entry(1, 2, "b"))
+    outer.responses->push(own inner)
+    testing::expect_eq(describe_message(outer, null), """
+        None->1a MsgStorageAppend Term:0 Log:0/0 Responses:[
+          1->2 MsgApp Term:1 Log:0/0 Entries:[
+            1/1 EntryNormal "a"
+            1/2 EntryNormal "b"
+          ]
+        ]
+        """)
+}
+
+// Every field at once, nested two deep; the expected text is Go's DescribeMessage and
+// DescribeReady of the same values.
+test "describe message and ready: every field, nested" {
+    var snap = raftpb::Snapshot.new()
+    snap.metadata.index = 7
+    snap.metadata.term = 3
+    snap.metadata.conf_state.voters = List<u64>.from([1, 2, 3])
+    snap.metadata.conf_state.learners = List<u64>.from([4])
+
+    var deep: raftpb::Message = msg(3, 1, raftpb::MessageType.MsgSnapStatus, 0)
+    deep.reject = true
+    deep.reject_hint = 0
+    var mid: raftpb::Message = msg(2, LOCAL_APPLY_THREAD, raftpb::MessageType.MsgSnap, 5)
+    mid.snapshot = snap.clone()
+    mid.entries->push(entry(5, 8, "x"))
+    mid.entries->push(raftpb::Entry{ term: 5, index: 9, type: raftpb::EntryType.ConfChangeV2, .. })
+    mid.responses->push(deep.clone())
+
+    var cc = raftpb::ConfChangeV2.new()
+    cc.transition = raftpb::ConfChangeTransition.JointImplicit
+    cc.changes->push(
+        raftpb::ConfChangeSingle{ type: raftpb::ConfChangeType.AddLearnerNode, node_id: 12 },
+    )
+    var cc_entry: raftpb::Entry = raftpb::marshal_conf_change(raftpb::ConfChangeI.V2{ cc: cc })
+    cc_entry.term = 5
+    cc_entry.index = 7
+
+    var top: raftpb::Message = msg(
+        255,
+        LOCAL_APPEND_THREAD,
+        raftpb::MessageType.MsgStorageAppend,
+        5,
+    )
+    top.log_term = 4
+    top.index = 6
+    top.commit = 6
+    top.vote = 2
+    top.reject = true
+    top.reject_hint = 9
+    top.entries->push(own cc_entry)
+    top.snapshot = snap.clone()
+    top.responses->push(own mid)
+    top.responses->push(msg(1, NONE, raftpb::MessageType.MsgHup, 0))
+    testing::expect_eq(describe_message(top, null), """
+        ff->AppendThread MsgStorageAppend Term:5 Log:4/6 Rejected (Hint: 9) Commit:6 Vote:2 Entries:[5/7 EntryConfChangeV2 l12]
+          Snapshot: Index:7 Term:3 ConfState:Voters:[1 2 3] VotersOutgoing:[] Learners:[4] LearnersNext:[] AutoLeave:false Responses:[
+          2->ApplyThread MsgSnap Term:5 Log:0/0 Entries:[
+            5/8 EntryNormal "x"
+            5/9 EntryConfChangeV2
+          ]
+            Snapshot: Index:7 Term:3 ConfState:Voters:[1 2 3] VotersOutgoing:[] Learners:[4] LearnersNext:[] AutoLeave:false Responses:[
+            3->1 MsgSnapStatus Term:0 Log:0/0 Rejected (Hint: 0)
+          ]
+          1->None MsgHup Term:0 Log:0/0
+        ]
+        """)
+
+    var rd = Ready.new()
+    rd.snapshot = own snap
+    rd.read_states->push(ReadState{ index: 1, request_ctx: List<u8>.new() })
+    rd.messages->push(own deep)
+    rd.hard_state = raftpb::HardState{ vote: 1, .. }
+    testing::expect_eq(rd.describe(null), """
+        Ready MustSync=false:
+        HardState Term:0 Vote:1 Commit:0
+        ReadStates [{1 []}]
+        Snapshot Index:7 Term:3 ConfState:Voters:[1 2 3] VotersOutgoing:[] Learners:[4] LearnersNext:[] AutoLeave:false
+        Messages:
+        3->1 MsgSnapStatus Term:0 Log:0/0 Rejected (Hint: 0)
+
+        """)
+}
+
+struct ConfChangeEntryCase {
+    data: List<u8>,
+    v1: String,
+    v2: String,
+}
+
+// Conf-change entries are decoded to describe them; the expected text is Go's DescribeEntry
+// of the same bytes, read as a ConfChange (v1) and a ConfChangeV2 (v2).
+test "describe entry: conf changes" {
+    let tests: [8]ConfChangeEntryCase = [
+        // Empty: a zero ConfChange adds node 0; a zero ConfChangeV2 leaves a joint config.
+        ConfChangeEntryCase{ data: List<u8>.new(), v1: "v0", v2: "" },
+        // ConfChange{Type: RemoveNode, NodeID: 1}: confchange_v1_remove_leader.txt
+        ConfChangeEntryCase{ data: List<u8>.from([0x10, 0x01, 0x18, 0x01]), v1: "r1", v2: "" },
+        // ConfChange{Type: AddLearnerNode, NodeID: 7}
+        ConfChangeEntryCase{ data: List<u8>.from([0x10, 0x03, 0x18, 0x07]), v1: "l7", v2: "" },
+        // ConfChangeV2{Changes: [{RemoveNode 1} {AddNode 4}]}: confchange_v2_replace_leader.txt
+        ConfChangeEntryCase{
+            data: List<u8>.from([
+                0x12,
+                0x04,
+                0x08,
+                0x01,
+                0x10,
+                0x01,
+                0x12,
+                0x04,
+                0x08,
+                0x00,
+                0x10,
+                0x04,
+            ]),
+            v1: "v0",
+            v2: "r1 v4",
+        },
+        // An enum value out of range is an unknown field, not an error.
+        ConfChangeEntryCase{ data: List<u8>.from([0x08, 0x05]), v1: "v0", v2: "" },
+        ConfChangeEntryCase{
+            data: List<u8>.from([0xff]),
+            v1: "proto: cannot parse invalid wire-format data",
+            v2: "proto: cannot parse invalid wire-format data",
+        },
+        ConfChangeEntryCase{
+            data: List<u8>.from([0x08]),
+            v1: "proto: cannot parse invalid wire-format data",
+            v2: "proto: cannot parse invalid wire-format data",
+        },
+        ConfChangeEntryCase{
+            data: List<u8>.from([0x0a, 0x01]),
+            v1: "proto: cannot parse invalid wire-format data",
+            v2: "proto: cannot parse invalid wire-format data",
+        },
+    ]
+    for tt in tests {
+        var e = raftpb::Entry{
+            term: 1,
+            index: 4,
+            type: raftpb::EntryType.ConfChange,
+            data: tt.data.clone(),
+        }
+        testing::expect_eq(describe_entry(e, null), "1/4 EntryConfChange ${tt.v1}")
+        e.type = raftpb::EntryType.ConfChangeV2
+        if tt.v2 == "" {
+            testing::expect_eq(describe_entry(e, null), "1/4 EntryConfChangeV2")
+        } else {
+            testing::expect_eq(describe_entry(e, null), "1/4 EntryConfChangeV2 ${tt.v2}")
+        }
+    }
+}
+
+test "describe ready" {
+    testing::expect_eq(Ready.new().describe(null), "<empty Ready>")
+
+    // async_storage_writes.txt
+    var rd = Ready.new()
+    rd.soft_state = SoftState{ lead: 1, raft_state: StateType.Follower }
+    rd.hard_state = raftpb::HardState{ term: 1, vote: 1, commit: 11 }
+    rd.committed_entries->push(entry(1, 11, ""))
+    var append: raftpb::Message = msg(
+        2,
+        LOCAL_APPEND_THREAD,
+        raftpb::MessageType.MsgStorageAppend,
+        1,
+    )
+    append.commit = 11
+    append.vote = 1
+    var resp: raftpb::Message = msg(2, 1, raftpb::MessageType.MsgAppResp, 1)
+    resp.index = 11
+    append.responses->push(own resp)
+    rd.messages->push(own append)
+    rd.messages->push(msg(1, 2, raftpb::MessageType.MsgApp, 1))
+    testing::expect_eq(rd.describe(null), """
+        Ready MustSync=false:
+        Lead:1 State:StateFollower
+        HardState Term:1 Vote:1 Commit:11
+        CommittedEntries:
+        1/11 EntryNormal ""
+        Messages:
+        2->AppendThread MsgStorageAppend Term:1 Log:0/0 Commit:11 Vote:1 Responses:[
+          2->1 MsgAppResp Term:1 Log:0/11
+        ]
+        1->2 MsgApp Term:1 Log:0/0
+
+        """)
+
+    // An empty HardState and Snapshot are left out; ReadStates print as Go's %v.
+    var rd2 = Ready.new()
+    rd2.hard_state = raftpb::HardState{ term: 0, .. }
+    rd2.snapshot = raftpb::Snapshot.new()
+    rd2.must_sync = true
+    rd2.entries->push(entry(1, 1, "x"))
+    rd2.read_states->push(ReadState{ index: 3, request_ctx: bytes("ab") })
+    rd2.read_states->push(ReadState{ index: 4, request_ctx: List<u8>.new() })
+    var snap = raftpb::Snapshot.new()
+    snap.metadata.index = 4
+    snap.metadata.term = 1
+    snap.metadata.conf_state.voters = List<u64>.from([1, 2])
+    rd2.snapshot = own snap
+    testing::expect_eq(rd2.describe(test_formatter), """
+        Ready MustSync=true:
+        ReadStates [{3 [97 98]} {4 []}]
+        Entries:
+        1/1 EntryNormal X
+        Snapshot Index:4 Term:1 ConfState:Voters:[1 2] VotersOutgoing:[] Learners:[] LearnersNext:[] AutoLeave:false
+
+        """)
+}
+
+test "describe hard state and soft state" {
+    testing::expect_eq(
+        describe_hard_state(raftpb::HardState{ term: 2, commit: 4, .. }),
+        "Term:2 Commit:4",
+    )
+    testing::expect_eq(
+        describe_hard_state(raftpb::HardState{ term: 2, vote: 2, commit: 4 }),
+        "Term:2 Vote:2 Commit:4",
+    )
+    testing::expect_eq(
+        SoftState{ lead: 0, raft_state: StateType.PreCandidate }.describe(),
+        "Lead:0 State:StatePreCandidate",
+    )
+    testing::expect(is_empty_hard_state(null))
+    testing::expect(is_empty_hard_state(raftpb::HardState{ term: 0, vote: 0, commit: 0 }))
+    testing::expect(!is_empty_hard_state(raftpb::HardState{ commit: 1, .. }))
+    testing::expect(is_empty_snap(null))
+    testing::expect(is_empty_snap(raftpb::Snapshot.new()))
+}
+
+test "describe conf change" {
+    var cc = raftpb::ConfChangeV2.new()
+    cc.transition = raftpb::ConfChangeTransition.JointExplicit
+    cc.changes->push(raftpb::ConfChangeSingle{ type: raftpb::ConfChangeType.AddNode, node_id: 2 })
+    cc.changes->push(
+        raftpb::ConfChangeSingle{ type: raftpb::ConfChangeType.RemoveNode, node_id: 3 },
+    )
+    cc.context = bytes("ctx\n")
+    testing::expect_eq(
+        describe_conf_change(raftpb::ConfChangeI.V2{ cc: cc }),
+        "transition:ConfChangeTransitionJointExplicit changes:{type:ConfChangeAddNode node_id:2} changes:{type:ConfChangeRemoveNode node_id:3} context:\"ctx\\n\"",
+    )
+    let v1 = raftpb::ConfChange{ type: raftpb::ConfChangeType.AddLearnerNode, node_id: 4, .. }
+    testing::expect_eq(
+        describe_conf_change(raftpb::ConfChangeI.V1{ cc: v1 }),
+        "transition:ConfChangeTransitionAuto changes:{type:ConfChangeAddLearnerNode node_id:4}",
+    )
+}
+
+test "state type" {
+    testing::expect_eq("${StateType.Follower}", "StateFollower")
+    testing::expect_eq("${StateType.Candidate}", "StateCandidate")
+    testing::expect_eq("${StateType.Leader}", "StateLeader")
+    testing::expect_eq(StateType.PreCandidate.marshal_json(), "\"StatePreCandidate\"")
+}
+
+test "vote response type" {
+    testing::expect_eq(
+        vote_resp_msg_type(raftpb::MessageType.MsgVote),
+        raftpb::MessageType.MsgVoteResp,
+    )
+    testing::expect_eq(
+        vote_resp_msg_type(raftpb::MessageType.MsgPreVote),
+        raftpb::MessageType.MsgPreVoteResp,
+    )
+    testing::expect(is_local_msg_target(LOCAL_APPEND_THREAD))
+    testing::expect(is_local_msg_target(LOCAL_APPLY_THREAD))
+    testing::expect(!is_local_msg_target(1))
+}
+
+test "vote response type of a non-vote message" panics "not a vote message: MsgApp" {
+    vote_resp_msg_type(raftpb::MessageType.MsgApp)
+}
+
+// Outputs of Go's fmt.Sprintf("%q", []byte(s)).
+test "quote as Go's %q" {
+    testing::expect_eq(quote(""), "\"\"")
+    testing::expect_eq(quote("prop_1"), "\"prop_1\"")
+    testing::expect_eq(quote("\"foo\""), "\"\\\"foo\\\"\"")
+    testing::expect_eq(
+        quote("a\\b\x07\x08\x0c\n\r\t\x0b\x00\x1f\x7f"),
+        "\"a\\\\b\\a\\b\\f\\n\\r\\t\\v\\x00\\x1f\\x7f\"",
+    )
+    testing::expect_eq(quote("héllo 世界 😀"), "\"héllo 世界 😀\"")
+    testing::expect_eq(
+        quote("\xc2\x80\xc2\xa0\xe2\x80\xa8\xef\xbb\xbf\xf3\xb0\x80\x80"),
+        "\"\\u0080\\u00a0\\u2028\\ufeff\\U000f0000\"",
+    )
+    testing::expect_eq(quote("\u{600}\u{e0001}"), "\"\\u0600\\U000e0001\"")
+    testing::expect_eq(
+        quote("\xff\xe2\x82a\xed\xa0\x80\xc0\x80\xef\xbf\xbd"),
+        "\"\\xff\\xe2\\x82a\\xed\\xa0\\x80\\xc0\\x80\xef\xbf\xbd\"",
+    )
+}

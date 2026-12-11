@@ -81,11 +81,22 @@ confchange:
 
 raft (root):
 
+- `None`, `LocalAppendThread`, `LocalApplyThread` → `NONE`, `LOCAL_APPEND_THREAD`, `LOCAL_APPLY_THREAD` (Kova's case for constants).
+- `StateFollower`, `StateCandidate`, `StateLeader`, `StatePreCandidate` → `StateType.Follower`, `.Candidate`, `.Leader`, `.PreCandidate`; `${st}` prints Go's `StateFollower`. `MarshalJSON` → `st.marshal_json() String`.
+- `isLocalMsg`, `isResponseMsg` (arrays indexed by message type) → a `match` in `is_local_msg`, `is_response_msg`; `isMsgInArray`'s bounds check → the `_` arm.
+- `DescribeSoftState(ss)`, `DescribeReady(rd, f)` → `ss.describe()`, `rd.describe(f)` (`attach`); the other `Describe*` stay free functions (`describe_message(m, f)`), their first parameter a `raftpb` type.
+- `EntryFormatter` (nil: `%q`) → `type EntryFormatter = fn([]u8) String`, taken as `?EntryFormatter` (null: `%q`).
+- `fmt.Sprintf("%q", data)` → `quote(data)`, Go's `strconv.Quote` text. It escapes every assigned code point Go's `unicode.IsPrint` (Unicode 15.0) refuses: C1 controls, separators other than `' '`, format characters, private use; unassigned ones, which Go escapes too, print as they are (std has no Unicode category lookup).
+- `DescribeSnapshot(nil)`, `DescribeConfState(nil)` → none: they take values; `Snapshot.new()`, `ConfState.new()` describe the same.
+- `DescribeReady`'s `ReadStates %v` → Go's `%v` text written out: `ReadStates [{3 [97 98]} {4 []}]`.
+- `Ready`'s embedded `*SoftState`, `*pb.HardState` → fields `soft_state: ?SoftState`, `hard_state: ?HardState` (no promoted `rd.Lead`, `rd.Term`); `Snapshot *pb.Snapshot` → `?Snapshot`; `Ready{}` → `Ready.new()`. `SoftState.equal` → `==`.
+- `IsEmptyHardState(*pb.HardState)`, `IsEmptySnap(*pb.Snapshot)` → take `?HardState`, `?Snapshot`, null being empty; `emptyState` → a `HardState{ .. }` literal.
+
 rafttest:
 
 ## Not ported
 
-- `node.go`, `rafttest/node.go`, `rafttest/network.go` and their tests (`node_test.go`, `node_util_test.go`, `rafttest/node_test.go`, `rafttest/network_test.go`): the goroutine wrapper; the API is `RawNode`, as in raft-rs.
+- `node.go`, `rafttest/node.go`, `rafttest/network.go` and their tests (`node_test.go`, `node_util_test.go`, `rafttest/node_test.go`, `rafttest/network_test.go`): the goroutine wrapper; the API is `RawNode`, as in raft-rs. `node.go`'s types the rest uses (`SoftState`, `Ready`, `IsEmptyHardState`, `IsEmptySnap`) are in `src/node.kova`.
 - Go benchmarks: `node_bench_test.go`, `quorum/bench_test.go`, `rafttest/node_bench_test.go`, the `Benchmark*` functions in other test files.
 - The TLA+ spec (`tla/`).
 - datadriven: `subtest` directives (a clear panic), `Retry`, `MaybeScanArgs`, `ClearResults`, verbose logging: upstream's raft doesn't use them.
@@ -98,7 +109,7 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 
 | Package | Go | Kova | Go tests | Kova tests |
 |---|---:|---:|---:|---:|
-| raft | 4442 | 4 | 7517 | 0 |
+| raft | 4442 | 436 | 7517 | 473 |
 | raftpb | 1352 | 1006 | 185 | 516 |
 | quorum | 274 | 270 | 404 | 424 |
 | tracker | 664 | 637 | 396 | 463 |

@@ -1,4 +1,50 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft raft.go; modified.
+//
 // Package raft is the Raft consensus algorithm's decision logic, as etcd-io/raft
 // (https://github.com/etcd-io/raft): it takes messages and ticks and returns what to persist,
 // send and apply, with no network or disk of its own. The API is `RawNode`. Upstream's
 // `doc.go` is the guide to it.
+import std
+
+// None is a placeholder node ID used when there is no leader.
+pub const NONE: u64 = 0
+// LocalAppendThread is a reference to a local thread that saves unstable
+// log entries and snapshots to stable storage. The identifier is used as a
+// target for MsgStorageAppend messages when AsyncStorageWrites is enabled.
+pub const LOCAL_APPEND_THREAD: u64 = u64.MAX
+// LocalApplyThread is a reference to a local thread that applies committed
+// log entries to the local state machine. The identifier is used as a
+// target for MsgStorageApply messages when AsyncStorageWrites is enabled.
+pub const LOCAL_APPLY_THREAD: u64 = u64.MAX - 1
+
+// StateType represents the role of a node in a cluster.
+pub enum StateType implements std::Equality, std::Hash, std::Format {
+    Follower,
+    Candidate,
+    Leader,
+    PreCandidate,
+}
+
+// Go's String: the state's name with its `State` prefix.
+pub fn (st: StateType).format(out: mut String) {
+    match st {
+        StateType.Follower => out->append("StateFollower")
+        StateType.Candidate => out->append("StateCandidate")
+        StateType.Leader => out->append("StateLeader")
+        StateType.PreCandidate => out->append("StatePreCandidate")
+    }
+}

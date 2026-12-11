@@ -1,0 +1,338 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft util.go; modified.
+
+import std::utf8
+import raft::raftpb
+
+// Go's json.Marshal of a StateType: its name, quoted.
+pub fn (st: StateType).marshal_json() String {
+    return quote("${st}")
+}
+
+// Go's isLocalMsg table.
+pub fn is_local_msg(msgt: raftpb::MessageType) bool {
+    match msgt {
+        raftpb::MessageType.MsgHup,
+        raftpb::MessageType.MsgBeat,
+        raftpb::MessageType.MsgUnreachable,
+        raftpb::MessageType.MsgSnapStatus,
+        raftpb::MessageType.MsgCheckQuorum,
+        raftpb::MessageType.MsgStorageAppend,
+        raftpb::MessageType.MsgStorageAppendResp,
+        raftpb::MessageType.MsgStorageApply,
+        raftpb::MessageType.MsgStorageApplyResp => return true
+        _ => return false
+    }
+}
+
+// Go's isResponseMsg table.
+pub fn is_response_msg(msgt: raftpb::MessageType) bool {
+    match msgt {
+        raftpb::MessageType.MsgAppResp,
+        raftpb::MessageType.MsgVoteResp,
+        raftpb::MessageType.MsgHeartbeatResp,
+        raftpb::MessageType.MsgUnreachable,
+        raftpb::MessageType.MsgReadIndexResp,
+        raftpb::MessageType.MsgPreVoteResp,
+        raftpb::MessageType.MsgStorageAppendResp,
+        raftpb::MessageType.MsgStorageApplyResp => return true
+        _ => return false
+    }
+}
+
+pub fn is_local_msg_target(id: u64) bool {
+    return id == LOCAL_APPEND_THREAD || id == LOCAL_APPLY_THREAD
+}
+
+// voteResponseType maps vote and prevote message types to their corresponding responses.
+fn vote_resp_msg_type(msgt: raftpb::MessageType) raftpb::MessageType {
+    match msgt {
+        raftpb::MessageType.MsgVote => return raftpb::MessageType.MsgVoteResp
+        raftpb::MessageType.MsgPreVote => return raftpb::MessageType.MsgPreVoteResp
+        _ => panic("not a vote message: ${msgt}")
+    }
+}
+
+pub fn describe_hard_state(hs: raftpb::HardState) String {
+    var buf = "Term:${hs.get_term()}"
+    if hs.get_vote() != 0 {
+        buf->append(" Vote:${hs.get_vote()}")
+    }
+    buf->append(" Commit:${hs.get_commit()}")
+    return buf
+}
+
+pub fn (ss: SoftState).describe() String {
+    return "Lead:${ss.lead} State:${ss.raft_state}"
+}
+
+pub fn describe_conf_state(state: raftpb::ConfState) String {
+    return "Voters:[${state.voters.join(" ")}] VotersOutgoing:[${state.voters_outgoing.join(" ")}] Learners:[${state.learners.join(" ")}] LearnersNext:[${state.learners_next.join(" ")}] AutoLeave:${state.get_auto_leave()}"
+}
+
+pub fn describe_snapshot(snap: raftpb::Snapshot) String {
+    let m: raftpb::SnapshotMetadata = snap.metadata
+    return "Index:${m.get_index()} Term:${m.get_term()} ConfState:${describe_conf_state(m.conf_state)}"
+}
+
+pub fn (rd: Ready).describe(f: ?EntryFormatter) String {
+    var buf = ""
+    if rd.soft_state != null {
+        buf->append("${rd.soft_state.describe()}\n")
+    }
+    if rd.hard_state != null && !is_empty_hard_state(rd.hard_state) {
+        buf->append("HardState ${describe_hard_state(rd.hard_state)}\n")
+    }
+    if rd.read_states.len() > 0 {
+        buf->append("ReadStates [")
+        for i, rs in rd.read_states {
+            if i > 0 {
+                buf->append(" ")
+            }
+            buf->append("{${rs.index} [${rs.request_ctx.join(" ")}]}")
+        }
+        buf->append("]\n")
+    }
+    if rd.entries.len() > 0 {
+        buf->append("Entries:\n")
+        buf->append(describe_entries(rd.entries, f))
+    }
+    if rd.snapshot != null && !is_empty_snap(rd.snapshot) {
+        buf->append("Snapshot ${describe_snapshot(rd.snapshot)}\n")
+    }
+    if rd.committed_entries.len() > 0 {
+        buf->append("CommittedEntries:\n")
+        buf->append(describe_entries(rd.committed_entries, f))
+    }
+    if rd.messages.len() > 0 {
+        buf->append("Messages:\n")
+        for msg in rd.messages {
+            buf->append("${describe_message(msg, f)}\n")
+        }
+    }
+    if buf.len() > 0 {
+        return "Ready MustSync=${rd.must_sync}:\n${buf}"
+    }
+    return "<empty Ready>"
+}
+
+// EntryFormatter can be implemented by the application to provide human-readable formatting
+// of entry data. Null is a valid EntryFormatter and will use a default format.
+pub type EntryFormatter = fn([]u8) String
+
+// DescribeMessage returns a concise human-readable description of a
+// Message for debugging.
+pub fn describe_message(m: raftpb::Message, f: ?EntryFormatter) String {
+    return describe_message_with_indent("", m, f)
+}
+
+fn describe_message_with_indent(indent: String, m: raftpb::Message, f: ?EntryFormatter) String {
+    var buf = "${indent}${describe_target(m.get_from())}->${describe_target(m.get_to())} ${m.get_type()} Term:${m.get_term()} Log:${m.get_log_term()}/${m.get_index()}"
+    if m.get_reject() {
+        buf->append(" Rejected (Hint: ${m.get_reject_hint()})")
+    }
+    if m.get_commit() != 0 {
+        buf->append(" Commit:${m.get_commit()}")
+    }
+    if m.get_vote() != 0 {
+        buf->append(" Vote:${m.get_vote()}")
+    }
+    if m.entries.len() == 1 {
+        buf->append(" Entries:[${describe_entry(m.entries[0], f)}]")
+    } else if m.entries.len() > 1 {
+        buf->append(" Entries:[")
+        for e in m.entries {
+            buf->append("\n${indent}  ${describe_entry(e, f)}")
+        }
+        buf->append("\n${indent}]")
+    }
+    if m.snapshot != null && !is_empty_snap(m.snapshot) {
+        buf->append("\n${indent}  Snapshot: ${describe_snapshot(m.snapshot)}")
+    }
+    if m.responses.len() > 0 {
+        buf->append(" Responses:[")
+        let inner: String = "${indent}  "
+        for r in m.responses {
+            buf->append("\n${describe_message_with_indent(inner, r, f)}")
+        }
+        buf->append("\n${indent}]")
+    }
+    return buf
+}
+
+fn describe_target(id: u64) String {
+    match id {
+        NONE => return "None"
+        LOCAL_APPEND_THREAD => return "AppendThread"
+        LOCAL_APPLY_THREAD => return "ApplyThread"
+        _ => return "${id:x}"
+    }
+}
+
+// DescribeEntry returns a concise human-readable description of an
+// Entry for debugging.
+pub fn describe_entry(e: raftpb::Entry, f: ?EntryFormatter) String {
+    let formatted: String
+    match e.get_type() {
+        raftpb::EntryType.Normal => {
+            if f == null {
+                formatted = quote(e.get_data())
+            } else {
+                formatted = f(e.get_data())
+            }
+        }
+        raftpb::EntryType.ConfChange => {
+            let cc: raftpb::ConfChange!raftpb::UnmarshalError = raftpb::ConfChange.unmarshal(
+                e.get_data(),
+            )
+            if cc.error != null {
+                formatted = "${cc.error}"
+            } else {
+                formatted = raftpb::conf_changes_to_string(cc.as_v2().changes)
+            }
+        }
+        raftpb::EntryType.ConfChangeV2 => {
+            let cc: raftpb::ConfChangeV2!raftpb::UnmarshalError = raftpb::ConfChangeV2.unmarshal(
+                e.get_data(),
+            )
+            if cc.error != null {
+                formatted = "${cc.error}"
+            } else {
+                formatted = raftpb::conf_changes_to_string(cc.changes)
+            }
+        }
+    }
+    if formatted != "" {
+        return "${e.get_term()}/${e.get_index()} ${e.get_type()} ${formatted}"
+    }
+    return "${e.get_term()}/${e.get_index()} ${e.get_type()}"
+}
+
+// DescribeConfChange returns a deterministic, human-readable representation of
+// a ConfChangeI. It avoids using the proto text format (which adds random extra
+// spaces via detrand, producing unstable output across architectures/builds).
+pub fn describe_conf_change(cc: raftpb::ConfChangeI) String {
+    let cv2: raftpb::ConfChangeV2 = cc.as_v2()
+    var b = "transition:${cv2.get_transition()}"
+    for c in cv2.changes {
+        b->append(" changes:{type:${c.get_type()} node_id:${c.get_node_id()}}")
+    }
+    if cv2.get_context().len() > 0 {
+        b->append(" context:${quote(cv2.get_context())}")
+    }
+    return b
+}
+
+// DescribeEntries calls DescribeEntry for each Entry, adding a newline to
+// each.
+pub fn describe_entries(ents: []raftpb::Entry, f: ?EntryFormatter) String {
+    var buf = ""
+    for e in ents {
+        buf->append("${describe_entry(e, f)}\n")
+    }
+    return buf
+}
+
+// Go's `%q` of a byte slice (strconv.Quote): a double-quoted string with Go escapes.
+pub fn quote(data: []u8) String {
+    var out = "\""
+    var i: usize = 0
+    for i < data.len() {
+        let b: u8 = data[i]
+        if b < 0x80 {
+            quote_ascii(mut out, b)
+            i += 1
+            continue
+        }
+        let d: ?utf8::Decoded = utf8::get(data, i)
+        if d == null || !is_valid_rune(data[i..], d) {
+            out->append("\\x${b:02x}")
+            i += 1
+            continue
+        }
+        let n: usize = d.encoded_length
+        if is_print(d.code_point) {
+            out->append(String.over(data[i..<(i + n)]))
+        } else if d.code_point < 0x10000 {
+            out->append("\\u${d.code_point:04x}")
+        } else {
+            out->append("\\U${d.code_point:08x}")
+        }
+        i += n
+    }
+    out->append("\"")
+    return out
+}
+
+fn quote_ascii(out: mut String, b: u8) {
+    match b {
+        '"' => out->append("\\\"")
+        '\\' => out->append("\\\\")
+        0x07 => out->append("\\a")
+        0x08 => out->append("\\b")
+        0x0c => out->append("\\f")
+        '\n' => out->append("\\n")
+        '\r' => out->append("\\r")
+        '\t' => out->append("\\t")
+        0x0b => out->append("\\v")
+        0x00..=0x06, 0x0e..=0x1f, 0x7f => out->append("\\x${b:02x}")
+        _ => out->push(b)
+    }
+}
+
+// Whether `d`, decoded at the start of `rest`, is a rune, not std::utf8's replacement
+// for a broken sequence (surrogates included), which Go escapes a byte at a time.
+fn is_valid_rune(rest: []u8, d: utf8::Decoded) bool {
+    if d.code_point != utf8::REPLACEMENT_CHARACTER {
+        return true
+    }
+    return d.encoded_length == 3 && rest[0] == 0xef && rest[1] == 0xbf && rest[2] == 0xbd
+}
+
+// Go's unicode.IsPrint (Unicode 15.0) for a code point above ASCII: false for C1
+// controls, separators other than ' ', format characters and private use; true
+// otherwise, unassigned code points included (Go: false; no Unicode tables here).
+fn is_print(cp: u32) bool {
+    match cp {
+        0x80..=0xa0,
+        0xad,
+        0x600..=0x605,
+        0x61c,
+        0x6dd,
+        0x70f,
+        0x890..=0x891,
+        0x8e2,
+        0x1680,
+        0x180e,
+        0x2000..=0x200f,
+        0x2028..=0x202f,
+        0x205f..=0x2064,
+        0x2066..=0x206f,
+        0x3000,
+        0xe000..=0xf8ff,
+        0xfeff,
+        0xfff9..=0xfffb,
+        0x110bd,
+        0x110cd,
+        0x13430..=0x1343f,
+        0x1bca0..=0x1bca3,
+        0x1d173..=0x1d17a,
+        0xe0001,
+        0xe0020..=0xe007f,
+        0xf0000..=0x10ffff => return false
+        _ => return true
+    }
+}
