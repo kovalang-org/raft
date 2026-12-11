@@ -27,6 +27,22 @@ pub enum ConfChangeI implements std::Equality {
     },
 }
 
+// MarshalConfChange calls Marshal on the underlying ConfChange or ConfChangeV2
+// and returns the result as an Entry holding only it and the corresponding
+// EntryType.
+pub fn marshal_conf_change(c: ?ConfChangeI) Entry {
+    if c == null {
+        // A null data unmarshals into an empty ConfChangeV2 and has the benefit
+        // that appendEntry can never refuse it based on its size (which
+        // registers as zero).
+        return Entry{ type: EntryType.ConfChangeV2, .. }
+    }
+    match c {
+        ConfChangeI.V1 => return Entry{ type: EntryType.ConfChange, data: c.cc.marshal(), .. }
+        ConfChangeI.V2 => return Entry{ type: EntryType.ConfChangeV2, data: c.cc.marshal(), .. }
+    }
+}
+
 // AsV2 returns a V2 configuration change carrying out the same operation.
 pub fn (c: ConfChangeI).as_v2() ConfChangeV2 {
     match c {

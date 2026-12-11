@@ -48,6 +48,15 @@ raftpb:
 - `ConfChangesFromString`'s `error` → `ConfChangesError`, formatting as Go's text.
 - `Equivalent(cs2) error` → `equivalent(cs2) !NotEquivalent`; its message shows Kova's literal form where Go's `%+#v`; its nil-input error → none (no nil).
 - `EnsureX(x *T) *T` (fills nil fields in place) → `ensure_x(own ?T) T`: `EnsureSnapshot(nil)` → `ensure_snapshot(null)`.
+- An enum's protobuf number, `int32(t)` / `EntryType(n)` → `t.number() i32` / `EntryType.from_number(n) ?EntryType` (null: a number raft.proto doesn't name); a Kova enum doesn't convert to a number.
+- `proto.Size(ent)` (`int`) → `ent.size() u64`: every caller converts it to `uint64`.
+- The protobuf runtime (`google.golang.org/protobuf/proto`) → `proto.kova`, the wire format as far as raft uses it: `Entry.size()`, and `marshal()` / `T.unmarshal(data)` of `ConfChange`, `ConfChangeSingle`, `ConfChangeV2`, the only messages raft sizes or encodes. Not written: the other messages' sizes and codecs (only `rafttest/network.go`, not ported, encodes a `Message`), packed repeated fields (none in these messages), text format, reflection.
+- `proto.Marshal(cc) ([]byte, error)` → `cc.marshal() List<u8>`: Go's fails only on an unset required field or a string that isn't UTF-8, and these messages have neither.
+- `proto.Unmarshal(data, cc) error` → `ConfChange.unmarshal(data) ConfChange!UnmarshalError`; its variants `Truncated`, `VarintOverflow`, `BadTag` all format as Go's one text.
+- Unknown fields, kept by Go's `Unmarshal` for `Marshal` to write back → skipped: raft decodes only conf changes it encoded.
+- An enum number raft.proto doesn't name, stored by Go (protobuf-go treats proto2 enums as open) → the field left as it was, protobuf's closed-enum rule: a Kova enum can't hold the number.
+- Unknown groups, skipped by Go recursively up to 10000 levels (deeper: an error) → skipped with a list of open groups, no depth limit.
+- `MarshalConfChange(c) (EntryType, []byte, error)` → `marshal_conf_change(c: ?ConfChangeI) Entry`, only `type` and `data` set, the entry every caller builds from the pair; no error, as `marshal()`.
 - `TestLeaveJoint`'s reflection on `ConfChangeV2`'s field count → its literals give every field, so a new field fails to compile.
 
 tracker:
@@ -90,7 +99,7 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 | Package | Go | Kova | Go tests | Kova tests |
 |---|---:|---:|---:|---:|
 | raft | 4442 | 4 | 7517 | 0 |
-| raftpb | 1352 | 602 | 185 | 151 |
+| raftpb | 1352 | 1006 | 185 | 516 |
 | quorum | 274 | 270 | 404 | 424 |
 | tracker | 664 | 637 | 396 | 463 |
 | confchange | 502 | 2 | 342 | 0 |

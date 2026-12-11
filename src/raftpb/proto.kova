@@ -1,0 +1,300 @@
+// What raft needs of the protobuf wire format (proto2, as google.golang.org/protobuf
+// encodes raft.proto): the encoded size of an Entry, which size limits count, and the
+// encoding of the conf changes carried in an Entry's data. Fields are written in
+// field-number order; an unset optional field is left out; a set bytes field is
+// written even when empty.
+
+import std
+
+// Tag of a field numbered below 16: one byte.
+const TAG_SIZE: u64 = 1
+
+// Bytes of `v` as a base-128 varint.
+fn varint_size(v: u64) u64 {
+    var n: u64 = 1
+    var rest: u64 = v >> 7
+    for rest != 0 {
+        n += 1
+        rest >>= 7
+    }
+    return n
+}
+
+// Bytes of a length-delimited field's length and payload.
+fn bytes_size(len: usize) u64 {
+    return varint_size(u64(len)) + u64(len)
+}
+
+// Encoded size of the entry, as Go's `proto.Size(e)`.
+pub fn (e: Entry).size() u64 {
+    var n: u64 = 0
+    if e.type != null {
+        n += TAG_SIZE + varint_size(u64(e.type.number()))
+    }
+    if e.term != null {
+        n += TAG_SIZE + varint_size(e.term)
+    }
+    if e.index != null {
+        n += TAG_SIZE + varint_size(e.index)
+    }
+    if e.data != null {
+        n += TAG_SIZE + bytes_size(e.data.len())
+    }
+    return n
+}
+
+// Wire types.
+const VARINT: u64 = 0
+const FIXED64: u64 = 1
+const BYTES: u64 = 2
+const START_GROUP: u64 = 3
+const END_GROUP: u64 = 4
+const FIXED32: u64 = 5
+
+// Largest field number protobuf allows (2^29-1). Inside a skipped group Go reads
+// numbers up to 2^31-1 (protowire.ConsumeTag), so the port does too.
+const MAX_FIELD_NUMBER: u64 = 536870911
+const MAX_GROUP_FIELD_NUMBER: u64 = 2147483647
+
+fn put_varint(buf: mut List<u8>, v: u64) {
+    var rest: u64 = v
+    for rest >= 0x80 {
+        buf->push(u8.wrap(rest) | 0x80)
+        rest >>= 7
+    }
+    buf->push(u8(rest))
+}
+
+fn put_varint_field(buf: mut List<u8>, num: u64, v: u64) {
+    put_varint(mut buf, (num << 3) | VARINT)
+    put_varint(mut buf, v)
+}
+
+fn put_bytes_field(buf: mut List<u8>, num: u64, data: []u8) {
+    put_varint(mut buf, (num << 3) | BYTES)
+    put_varint(mut buf, u64(data.len()))
+    buf->append(data)
+}
+
+// Encoded bytes, as Go's `proto.Marshal(c)`.
+pub fn (c: ConfChange).marshal() List<u8> {
+    var buf = List<u8>.new()
+    if c.id != null {
+        put_varint_field(mut buf, 1, c.id)
+    }
+    if c.type != null {
+        put_varint_field(mut buf, 2, u64(c.type.number()))
+    }
+    if c.node_id != null {
+        put_varint_field(mut buf, 3, c.node_id)
+    }
+    if c.context != null {
+        put_bytes_field(mut buf, 4, c.context)
+    }
+    return buf
+}
+
+// Encoded bytes, as Go's `proto.Marshal(c)`.
+pub fn (c: ConfChangeSingle).marshal() List<u8> {
+    var buf = List<u8>.new()
+    if c.type != null {
+        put_varint_field(mut buf, 1, u64(c.type.number()))
+    }
+    if c.node_id != null {
+        put_varint_field(mut buf, 2, c.node_id)
+    }
+    return buf
+}
+
+// Encoded bytes, as Go's `proto.Marshal(c)`.
+pub fn (c: ConfChangeV2).marshal() List<u8> {
+    var buf = List<u8>.new()
+    if c.transition != null {
+        put_varint_field(mut buf, 1, u64(c.transition.number()))
+    }
+    for change in c.changes {
+        put_bytes_field(mut buf, 2, change.marshal())
+    }
+    if c.context != null {
+        put_bytes_field(mut buf, 3, c.context)
+    }
+    return buf
+}
+
+// Why bytes don't decode as a message. Each formats as Go's error,
+// which doesn't tell them apart.
+pub enum UnmarshalError implements std::Error, std::Equality, std::Format {
+    // The data ends inside a tag, varint, fixed-width value or length-delimited field.
+    Truncated,
+    // A varint longer than ten bytes, or past 64 bits.
+    VarintOverflow,
+    // A field number of 0 or past 2^29-1, wire type 6 or 7, or an end-group tag
+    // that closes no group.
+    BadTag,
+}
+
+pub fn (_: UnmarshalError).format(out: mut String) {
+    out->append("proto: cannot parse invalid wire-format data")
+}
+
+// One field read from the wire: a varint's `value`, or a length-delimited
+// field's payload at `data[start..<end]`.
+struct Field {
+    num: u64,
+    wire: u64,
+    value: u64 = 0,
+    start: usize = 0,
+    end: usize = 0,
+}
+
+fn read_varint(data: []u8, pos: mut usize) u64!UnmarshalError {
+    var v: u64 = 0
+    for i in 0..<10 {
+        if pos >= data.len() {
+            return UnmarshalError.Truncated
+        }
+        let b: u8 = data[pos]
+        pos.* += 1
+        if i == 9 && b > 1 {
+            return UnmarshalError.VarintOverflow
+        }
+        v |= u64(b & 0x7f) << u64(7 * i)
+        if b < 0x80 {
+            return v
+        }
+    }
+    return v
+}
+
+fn skip(data: []u8, pos: mut usize, n: usize) !UnmarshalError {
+    if data.len() - pos < n {
+        return UnmarshalError.Truncated
+    }
+    pos.* += n
+}
+
+// Reads the field at `pos`: its tag and its value, or, for a start-group or
+// end-group tag, nothing more. A field number past `max_num` is a bad tag.
+fn read_tag_and_value(data: []u8, pos: mut usize, max_num: u64) Field!UnmarshalError {
+    let tag: u64 = try read_varint(data, mut pos)
+    let num: u64 = tag >> 3
+    let wire: u64 = tag & 7
+    if num == 0 || num > max_num {
+        return UnmarshalError.BadTag
+    }
+    var f = Field{ num: num, wire: wire, .. }
+    match wire {
+        VARINT => f.value = try read_varint(data, mut pos)
+        FIXED64 => try skip(data, mut pos, 8)
+        FIXED32 => try skip(data, mut pos, 4)
+        BYTES => {
+            let len: u64 = try read_varint(data, mut pos)
+            if len > u64(data.len() - pos) {
+                return UnmarshalError.Truncated
+            }
+            f.start = pos
+            f.end = pos + usize(len)
+            pos.* = f.end
+        }
+        START_GROUP, END_GROUP => {}
+        _ => return UnmarshalError.BadTag
+    }
+    return f
+}
+
+// Reads the message field at `pos`. A group (deprecated; none in raft.proto) is
+// skipped whole, its nested groups tracked in a list rather than by recursion, so
+// no nesting depth overflows the stack.
+fn read_field(data: []u8, pos: mut usize) Field!UnmarshalError {
+    let f: Field = try read_tag_and_value(data, mut pos, MAX_FIELD_NUMBER)
+    if f.wire == END_GROUP {
+        return UnmarshalError.BadTag
+    }
+    if f.wire == START_GROUP {
+        var open = List<u64>.from([f.num])
+        for open.len() > 0 {
+            let inner: Field = try read_tag_and_value(data, mut pos, MAX_GROUP_FIELD_NUMBER)
+            if inner.wire == START_GROUP {
+                open->push(inner.num)
+            } else if inner.wire == END_GROUP {
+                if open->pop() != inner.num {
+                    return UnmarshalError.BadTag
+                }
+            }
+        }
+    }
+    return f
+}
+
+// Decodes `data`, as Go's `proto.Unmarshal(data, cc)` into a zero ConfChange. A field
+// repeated keeps its last value; a field of another wire type than raft.proto's, an
+// unknown field number and an enum number raft.proto doesn't name are skipped (Go
+// keeps the first two as unknown fields and stores the number).
+pub fn ConfChange.unmarshal(data: []u8) ConfChange!UnmarshalError {
+    var cc = ConfChange{ .. }
+    var pos: usize = 0
+    for pos < data.len() {
+        let f: Field = try read_field(data, mut pos)
+        if f.wire == VARINT {
+            match f.num {
+                1 => cc.id = f.value
+                2 => {
+                    let t: ?ConfChangeType = ConfChangeType.from_number(i32.wrap(f.value))
+                    if t != null {
+                        cc.type = t
+                    }
+                }
+                3 => cc.node_id = f.value
+                _ => {}
+            }
+        } else if f.wire == BYTES && f.num == 4 {
+            cc.context = data[f.start..<f.end].clone()
+        }
+    }
+    return cc
+}
+
+// Decodes `data`, as Go's `proto.Unmarshal(data, cc)` into a zero ConfChangeSingle;
+// skips what ConfChange.unmarshal skips.
+pub fn ConfChangeSingle.unmarshal(data: []u8) ConfChangeSingle!UnmarshalError {
+    var cc = ConfChangeSingle{ .. }
+    var pos: usize = 0
+    for pos < data.len() {
+        let f: Field = try read_field(data, mut pos)
+        if f.wire == VARINT {
+            match f.num {
+                1 => {
+                    let t: ?ConfChangeType = ConfChangeType.from_number(i32.wrap(f.value))
+                    if t != null {
+                        cc.type = t
+                    }
+                }
+                2 => cc.node_id = f.value
+                _ => {}
+            }
+        }
+    }
+    return cc
+}
+
+// Decodes `data`, as Go's `proto.Unmarshal(data, cc)` into a zero ConfChangeV2;
+// skips what ConfChange.unmarshal skips. Empty or absent data is a zero
+// ConfChangeV2, which leaves a joint configuration.
+pub fn ConfChangeV2.unmarshal(data: []u8) ConfChangeV2!UnmarshalError {
+    var cc: ConfChangeV2 = ConfChangeV2.new()
+    var pos: usize = 0
+    for pos < data.len() {
+        let f: Field = try read_field(data, mut pos)
+        if f.wire == VARINT && f.num == 1 {
+            let t: ?ConfChangeTransition = ConfChangeTransition.from_number(i32.wrap(f.value))
+            if t != null {
+                cc.transition = t
+            }
+        } else if f.wire == BYTES && f.num == 2 {
+            cc.changes->push(try ConfChangeSingle.unmarshal(data[f.start..<f.end]))
+        } else if f.wire == BYTES && f.num == 3 {
+            cc.context = data[f.start..<f.end].clone()
+        }
+    }
+    return cc
+}

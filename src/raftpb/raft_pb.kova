@@ -24,6 +24,25 @@ pub fn (t: EntryType).format(out: mut String) {
     }
 }
 
+// The protobuf number, as Go's `EntryType(x)` conversion to int32.
+pub fn (t: EntryType).number() i32 {
+    match t {
+        EntryType.Normal => return 0
+        EntryType.ConfChange => return 1
+        EntryType.ConfChangeV2 => return 2
+    }
+}
+
+// The variant numbered `n` in raft.proto, null for a number it doesn't name.
+pub fn EntryType.from_number(n: i32) ?EntryType {
+    match n {
+        0 => return EntryType.Normal
+        1 => return EntryType.ConfChange
+        2 => return EntryType.ConfChangeV2
+        _ => return null
+    }
+}
+
 // For description of different message types, see:
 // https://pkg.go.dev/go.etcd.io/raft/v3#hdr-MessageType
 pub enum MessageType implements std::Equality, std::Hash, std::Format {
@@ -86,6 +105,67 @@ pub fn (t: MessageType).format(out: mut String) {
     }
 }
 
+// The protobuf number, as Go's `MessageType(x)` conversion to int32.
+pub fn (t: MessageType).number() i32 {
+    match t {
+        MessageType.MsgHup => return 0
+        MessageType.MsgBeat => return 1
+        MessageType.MsgProp => return 2
+        MessageType.MsgApp => return 3
+        MessageType.MsgAppResp => return 4
+        MessageType.MsgVote => return 5
+        MessageType.MsgVoteResp => return 6
+        MessageType.MsgSnap => return 7
+        MessageType.MsgHeartbeat => return 8
+        MessageType.MsgHeartbeatResp => return 9
+        MessageType.MsgUnreachable => return 10
+        MessageType.MsgSnapStatus => return 11
+        MessageType.MsgCheckQuorum => return 12
+        MessageType.MsgTransferLeader => return 13
+        MessageType.MsgTimeoutNow => return 14
+        MessageType.MsgReadIndex => return 15
+        MessageType.MsgReadIndexResp => return 16
+        MessageType.MsgPreVote => return 17
+        MessageType.MsgPreVoteResp => return 18
+        MessageType.MsgStorageAppend => return 19
+        MessageType.MsgStorageAppendResp => return 20
+        MessageType.MsgStorageApply => return 21
+        MessageType.MsgStorageApplyResp => return 22
+        MessageType.MsgForgetLeader => return 23
+    }
+}
+
+// The variant numbered `n` in raft.proto, null for a number it doesn't name.
+pub fn MessageType.from_number(n: i32) ?MessageType {
+    match n {
+        0 => return MessageType.MsgHup
+        1 => return MessageType.MsgBeat
+        2 => return MessageType.MsgProp
+        3 => return MessageType.MsgApp
+        4 => return MessageType.MsgAppResp
+        5 => return MessageType.MsgVote
+        6 => return MessageType.MsgVoteResp
+        7 => return MessageType.MsgSnap
+        8 => return MessageType.MsgHeartbeat
+        9 => return MessageType.MsgHeartbeatResp
+        10 => return MessageType.MsgUnreachable
+        11 => return MessageType.MsgSnapStatus
+        12 => return MessageType.MsgCheckQuorum
+        13 => return MessageType.MsgTransferLeader
+        14 => return MessageType.MsgTimeoutNow
+        15 => return MessageType.MsgReadIndex
+        16 => return MessageType.MsgReadIndexResp
+        17 => return MessageType.MsgPreVote
+        18 => return MessageType.MsgPreVoteResp
+        19 => return MessageType.MsgStorageAppend
+        20 => return MessageType.MsgStorageAppendResp
+        21 => return MessageType.MsgStorageApply
+        22 => return MessageType.MsgStorageApplyResp
+        23 => return MessageType.MsgForgetLeader
+        _ => return null
+    }
+}
+
 // ConfChangeTransition specifies the behavior of a configuration change with
 // respect to joint consensus.
 pub enum ConfChangeTransition implements std::Equality, std::Hash, std::Format {
@@ -115,6 +195,25 @@ pub fn (t: ConfChangeTransition).format(out: mut String) {
     }
 }
 
+// The protobuf number, as Go's `ConfChangeTransition(x)` conversion to int32.
+pub fn (t: ConfChangeTransition).number() i32 {
+    match t {
+        ConfChangeTransition.Auto => return 0
+        ConfChangeTransition.JointImplicit => return 1
+        ConfChangeTransition.JointExplicit => return 2
+    }
+}
+
+// The variant numbered `n` in raft.proto, null for a number it doesn't name.
+pub fn ConfChangeTransition.from_number(n: i32) ?ConfChangeTransition {
+    match n {
+        0 => return ConfChangeTransition.Auto
+        1 => return ConfChangeTransition.JointImplicit
+        2 => return ConfChangeTransition.JointExplicit
+        _ => return null
+    }
+}
+
 pub enum ConfChangeType implements std::Equality, std::Hash, std::Format {
     AddNode,
     RemoveNode,
@@ -129,6 +228,27 @@ pub fn (t: ConfChangeType).format(out: mut String) {
         ConfChangeType.RemoveNode => out->append("ConfChangeRemoveNode")
         ConfChangeType.UpdateNode => out->append("ConfChangeUpdateNode")
         ConfChangeType.AddLearnerNode => out->append("ConfChangeAddLearnerNode")
+    }
+}
+
+// The protobuf number, as Go's `ConfChangeType(x)` conversion to int32.
+pub fn (t: ConfChangeType).number() i32 {
+    match t {
+        ConfChangeType.AddNode => return 0
+        ConfChangeType.RemoveNode => return 1
+        ConfChangeType.UpdateNode => return 2
+        ConfChangeType.AddLearnerNode => return 3
+    }
+}
+
+// The variant numbered `n` in raft.proto, null for a number it doesn't name.
+pub fn ConfChangeType.from_number(n: i32) ?ConfChangeType {
+    match n {
+        0 => return ConfChangeType.AddNode
+        1 => return ConfChangeType.RemoveNode
+        2 => return ConfChangeType.UpdateNode
+        3 => return ConfChangeType.AddLearnerNode
+        _ => return null
     }
 }
 
