@@ -1,0 +1,102 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft bootstrap.go; modified.
+
+import std
+import raft::raftpb
+
+// Why Bootstrap refuses; each formats as upstream's error text.
+pub enum BootstrapError implements std::Error, std::Equality, std::Format {
+    NoPeers,
+    NonemptyStorage,
+    // The storage failed to report its last index.
+    Storage {
+        err: StorageError,
+    },
+}
+
+pub fn (e: BootstrapError).format(out: mut String) {
+    match e {
+        BootstrapError.NoPeers => out->append("must provide at least one peer to Bootstrap")
+        BootstrapError.NonemptyStorage => out->append("can't bootstrap a nonempty Storage")
+        BootstrapError.Storage => out->append("${e.err}")
+    }
+}
+
+// Bootstrap initializes the RawNode for first use by appending configuration
+// changes for the supplied peers. This method returns an error if the Storage
+// is nonempty.
+//
+// It is recommended that instead of calling this method, applications bootstrap
+// their state manually by setting up a Storage that has a first index > 1 and
+// which stores the desired ConfState as its InitialState.
+pub fn (rn: mut RawNode<S>)->bootstrap(peers: []Peer) !BootstrapError {
+    if peers.len() == 0 {
+        return BootstrapError.NoPeers
+    }
+    let last_index: u64!StorageError = rn.raft.raft_log.storage.last_index()
+    if last_index.error != null {
+        return BootstrapError.Storage{ err: last_index.error }
+    }
+
+    if last_index != 0 {
+        return BootstrapError.NonemptyStorage
+    }
+
+    // We've faked out initial entries above, but nothing has been
+    // persisted. Start with an empty HardState (thus the first Ready will
+    // emit a HardState update for the app to persist).
+    rn.prev_hard_st = raftpb::HardState{ .. }
+
+    // TODO(tbg): remove StartNode and give the application the right tools to
+    // bootstrap the initial membership in a cleaner way.
+    rn.raft->become_follower(1, NONE)
+    var ents = List<raftpb::Entry>.new()
+    for i, peer in peers {
+        let cc = raftpb::ConfChange{
+            type: raftpb::ConfChangeType.AddNode,
+            node_id: peer.id,
+            context: peer.context.clone(),
+            ..
+        }
+        ents->push(
+            raftpb::Entry{
+                term: 1,
+                index: u64(i + 1),
+                type: raftpb::EntryType.ConfChange,
+                data: cc.marshal(),
+            },
+        )
+    }
+    rn.raft.raft_log->append(ents, mut rn.raft.logger)
+
+    // Now apply them, mainly so that the application can call Campaign
+    // immediately after StartNode in tests. Note that these nodes will
+    // be added to raft twice: here and when the application's Ready
+    // loop calls ApplyConfChange. The calls to addNode must come after
+    // all calls to raftLog.append so progress.next is set after these
+    // bootstrapping entries (it is an error if we try to append these
+    // entries since they have already been committed).
+    // We do not set raftLog.applied so the application will be able
+    // to observe all conf changes via Ready.CommittedEntries.
+    //
+    // TODO(bdarnell): These entries are still unstable; do we need to preserve
+    // the invariant that committed < unstable?
+    rn.raft.raft_log.committed = u64(ents.len())
+    for peer in peers {
+        let cc = raftpb::ConfChange{ type: raftpb::ConfChangeType.AddNode, node_id: peer.id, .. }
+        rn.raft->apply_conf_change(cc.as_v2())
+    }
+}

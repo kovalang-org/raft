@@ -17,6 +17,12 @@
 import std
 import raft::raftpb
 
+// SnapshotStatus is how sending a snapshot ended, as ReportSnapshot reports it.
+pub enum SnapshotStatus implements std::Equality {
+    Finish,
+    Failure,
+}
+
 // SoftState provides state that is useful for logging and debugging.
 // The state is volatile and does not need to be persisted to the WAL.
 pub struct SoftState implements std::Equality {
@@ -94,6 +100,12 @@ pub fn Ready.new() Ready {
         messages: List<raftpb::Message>.new(),
         ..
     }
+}
+
+// Peer is a member of the group Bootstrap starts with.
+pub struct Peer {
+    pub id: u64,
+    pub context: ?List<u8> = null,
 }
 
 fn is_hard_state_equal(a: raftpb::HardState, b: raftpb::HardState) bool {

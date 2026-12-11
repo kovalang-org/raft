@@ -98,11 +98,18 @@ pub enum StepError implements std::Error, std::Equality, std::Format {
     // ErrProposalDropped is returned when the proposal is ignored by some cases,
     // so that the proposer can be notified and fail fast.
     ProposalDropped,
+    // ErrStepLocalMsg is returned when try to step a local raft message
+    StepLocalMsg,
+    // ErrStepPeerNotFound is returned when try to step a response message
+    // but there is no peer found in raft.trk for that node.
+    StepPeerNotFound,
 }
 
 pub fn (e: StepError).format(out: mut String) {
     match e {
         StepError.ProposalDropped => out->append("raft proposal dropped")
+        StepError.StepLocalMsg => out->append("raft: cannot step raft local message")
+        StepError.StepPeerNotFound => out->append("raft: cannot step as peer not found")
     }
 }
 

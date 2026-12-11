@@ -137,12 +137,22 @@ raft (root):
 - Test `nextEnts(r, s)` → `next_ents(mut r)` (`s` is `r`'s storage); `fakeStep`, which sets a captured flag → `fake_step`, which panics (a stored function captures nothing). `TestLeaderTransferAfterSnapshot`'s `msgHook`, which keeps the message it drops → `drop_app_resp_from_3`, and the test builds that message again.
 - Test `diffu(a, b)` (`diff -u` on two temp files) → the same name over `datadriven::unified_diff`, no process or file; `ltoa(l)` → `l.ltoa()`, each entry in Kova's literal form (`${e:?}`) where Go prints protobuf text: both show which optional fields are set. The `for i, p := range tt.peers { … diffu(base, ltoa(sm.raftLog)) … }` loops → `nt.check_logs(base, ctx)`.
 - `TestStateTransition`'s `recover` → its panicking cases as `panics` tests `TestStateTransition/3`, `/13`, `/14`. `TestProposal`'s `recover` → none: no case panics any more (a candidate drops a proposal with `ErrProposalDropped`, which the test network ignores).
+- `RawNode` → `RawNode<S: Storage>`, owning the node and so its storage: `NewRawNode(c) (*RawNode, error)` → `RawNode<S>.new(own c)` (Go's error is always nil; an invalid config panics, as newRaft). The storage Go shares with the application → `rn->storage()`, a writable view (`rn->storage()->append(rd.entries)`); the node's logger → `rn->logger()` (`->take()` its lines).
+- `ErrStepLocalMsg`, `ErrStepPeerNotFound` → `StepError.StepLocalMsg`, `.StepPeerNotFound`. Methods with no error result (`ReportUnreachable`, `TransferLeader`, …) drop the step's error, as Go's `_ =`.
+- `Ready` shares `r.msgs`, the unstable entries and the read states with the node until `acceptReady` drops them → copies: `readyWithoutAccept` stays read-only, `Ready()` then clears the node's.
+- `Advance(_ Ready)` (the parameter unused, kept for compatibility) → `advance()`.
+- `Propose(data []byte)`, `ReadIndex(rctx []byte)` → `propose(data: ?[]u8)`, `read_index(rctx: ?[]u8)` (null: the entry's data unset, as Go's nil); `ProposeConfChange(cc)` → `propose_conf_change(cc: ?ConfChangeI)` (null: leave a joint config, as `conf_change_to_msg`).
+- `MustSync(st, prevst *HardState, n int)` → `must_sync(st, prevst: HardState, entsnum: usize)`; `needStorageAppendMsg(r, rd)`, `newStorageAppendMsg(r, rd)`, … → `r.need_storage_append_msg(rd)`, … (`attach`); `needStorageApplyMsg(rd)` → `rd.need_storage_apply_msg()`.
+- `WithProgress(func(id, typ, pr))` → `iterator with_progress()` yielding `ProgressVisit{ id, type, progress }`, in ID order; the progress a clone with its `Inflights` (not nullable) kept. `ProgressTypePeer`, `ProgressTypeLearner` → `ProgressType.Peer`, `.Learner`; `SnapshotFinish`, `SnapshotFailure` → `SnapshotStatus.Finish`, `.Failure`; `Peer{ID, Context}` → `Peer{ id, context: ?List<u8> }`.
+- Test-only `SetRandomizedElectionTimeout(rn, v)` (raft_test.go, used by the interaction tests) → `rn->set_randomized_election_timeout(v)`, public: rafttest is another module and can't see the root's tests.
+- `Bootstrap(peers) error` → `bootstrap(peers: []Peer) !BootstrapError`, `.NoPeers`, `.NonemptyStorage`, `.Storage{ err }`, formatting as Go's text; `proto.Marshal`'s error → none. Upstream has no test of its own; `bootstrap.test.kova` checks the Readys node_test's `TestNodeStart` expects from it.
+- Test `TestRawNodeStep`'s loop over `pb.MessageType_name` → over `MessageType.from_number(i)`; `TestRawNodeReadIndex`'s `appendStep`, which appends to a captured slice → `append_step`, which pushes onto the node's own `msgs` (a stored function captures nothing).
 
 rafttest:
 
 ## Not ported
 
-- `node.go`, `rafttest/node.go`, `rafttest/network.go` and their tests (`node_test.go`, `node_util_test.go`, `rafttest/node_test.go`, `rafttest/network_test.go`): the goroutine wrapper; the API is `RawNode`, as in raft-rs. `node.go`'s types the rest uses (`SoftState`, `Ready`, `IsEmptyHardState`, `IsEmptySnap`) are in `src/node.kova`.
+- `node.go`, `rafttest/node.go`, `rafttest/network.go` and their tests (`node_test.go`, `node_util_test.go`, `rafttest/node_test.go`, `rafttest/network_test.go`): the goroutine wrapper; the API is `RawNode`, as in raft-rs. `node.go`'s types the rest uses (`SoftState`, `Ready`, `Peer`, `SnapshotStatus`, `IsEmptyHardState`, `IsEmptySnap`) are in `src/node.kova`.
 - Go benchmarks: `node_bench_test.go`, `quorum/bench_test.go`, `rafttest/node_bench_test.go`, the `Benchmark*` functions in other test files.
 - The TLA+ spec (`tla/`) and its tracer (`state_trace.go`, built `with_tla`).
 - datadriven: `subtest` directives (a clear panic), `Retry`, `MaybeScanArgs`, `ClearResults`, verbose logging: upstream's raft doesn't use them.
@@ -155,7 +165,7 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 
 | Package | Go | Kova | Go tests | Kova tests |
 |---|---:|---:|---:|---:|
-| raft | 4442 | 4072 | 7517 | 5284 |
+| raft | 4442 | 4730 | 7517 | 6371 |
 | raftpb | 1352 | 1006 | 185 | 516 |
 | quorum | 274 | 270 | 404 | 424 |
 | tracker | 664 | 640 | 396 | 463 |

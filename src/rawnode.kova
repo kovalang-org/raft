@@ -1,0 +1,622 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft rawnode.go; modified.
+
+import std
+import std::mem
+import raft::raftpb
+import raft::tracker
+
+// RawNode is a thread-unsafe Node: the API of this port (upstream's
+// goroutine-based Node isn't ported). Upstream's Node documents the methods
+// more fully.
+pub struct RawNode<S: Storage> {
+    raft: Raft<S>,
+    async_storage_writes: bool,
+
+    // Mutable fields.
+    prev_soft_st: SoftState,
+    prev_hard_st: raftpb::HardState,
+    steps_on_advance: List<raftpb::Message>,
+}
+
+// NewRawNode instantiates a RawNode from the given configuration. It panics on
+// an invalid configuration, as newRaft (Go's error result is always nil).
+//
+// See Bootstrap() for bootstrapping an initial state; this replaces the former
+// 'peers' argument to this method (with identical behavior). However, It is
+// recommended that instead of calling Bootstrap, applications bootstrap their
+// state manually by setting up a Storage that has a first index > 1 and which
+// stores the desired ConfState as its InitialState.
+pub fn RawNode<S>.new(config: own Config<S>) RawNode<S> {
+    let async_storage_writes: bool = config.async_storage_writes
+    let r: Raft<S> = Raft<S>.new(own config)
+    let ss: SoftState = r.soft_state()
+    let hs: raftpb::HardState = r.hard_state()
+    return RawNode<S>{
+        raft: own r,
+        async_storage_writes: async_storage_writes,
+        prev_soft_st: ss,
+        prev_hard_st: hs,
+        steps_on_advance: List<raftpb::Message>.new(),
+    }
+}
+
+// The node's storage, which it owns: the application appends to it, applies
+// snapshots to it and compacts it through this view (Go shares the Storage
+// pointer between the application and raft).
+pub fn (rn: mut RawNode<S>)->storage() mut S in rn {
+    return rn.raft.raft_log.storage
+}
+
+// The node's logger, holding the lines logged since the application last took
+// them (`rn->logger()->take()`).
+pub fn (rn: mut RawNode<S>)->logger() mut Logger in rn {
+    return rn.raft.logger
+}
+
+// Tick advances the internal logical clock by a single tick.
+pub fn (rn: mut RawNode<S>)->tick() {
+    rn.raft->tick()
+}
+
+// TickQuiesced advances the internal logical clock by a single tick without
+// performing any other state machine processing. It allows the caller to avoid
+// periodic heartbeats and elections when all of the peers in a Raft group are
+// known to be at the same state. Expected usage is to periodically invoke Tick
+// or TickQuiesced depending on whether the group is "active" or "quiesced".
+//
+// WARNING: Be very careful about using this method as it subverts the Raft
+// state machine. You should probably be using Tick instead.
+//
+// DEPRECATED: This method will be removed in a future release.
+pub fn (rn: mut RawNode<S>)->tick_quiesced() {
+    rn.raft.election_elapsed += 1
+}
+
+// Campaign causes this RawNode to transition to candidate state.
+pub fn (rn: mut RawNode<S>)->campaign() !StepError {
+    try rn.raft->step(local_message(raftpb::MessageType.MsgHup))
+}
+
+// Propose proposes data be appended to the raft log; null data leaves the
+// entry's data unset, as Go's nil.
+pub fn (rn: mut RawNode<S>)->propose(data: ?[]u8) !StepError {
+    var m: raftpb::Message = local_message(raftpb::MessageType.MsgProp)
+    m.from = rn.raft.id
+    m.entries->push(proposal_entry(data))
+    try rn.raft->step(m)
+}
+
+// ProposeConfChange proposes a config change; null proposes leaving a joint
+// configuration (as an empty ConfChangeV2 does). See upstream's
+// (Node).ProposeConfChange for details.
+pub fn (rn: mut RawNode<S>)->propose_conf_change(cc: ?raftpb::ConfChangeI) !StepError {
+    try rn.raft->step(conf_change_to_msg(cc))
+}
+
+// ApplyConfChange applies a config change to the local node. The app must call
+// this when it applies a configuration change, except when it decides to reject
+// the configuration change, in which case no call must take place.
+pub fn (rn: mut RawNode<S>)->apply_conf_change(cc: raftpb::ConfChangeI) raftpb::ConfState {
+    return rn.raft->apply_conf_change(cc.as_v2())
+}
+
+// Step advances the state machine using the given message.
+pub fn (rn: mut RawNode<S>)->step(m: raftpb::Message) !StepError {
+    // Ignore unexpected local messages receiving over network.
+    if is_local_msg(m.get_type()) && !is_local_msg_target(m.get_from()) {
+        return StepError.StepLocalMsg
+    }
+    if (
+        is_response_msg(m.get_type())
+        && !is_local_msg_target(m.get_from())
+        && !rn.raft.trk.progress.contains(m.get_from())
+    ) {
+        return StepError.StepPeerNotFound
+    }
+    try rn.raft->step(m)
+}
+
+// Ready returns the outstanding work that the application needs to handle. This
+// includes appending and applying entries or a snapshot, updating the HardState,
+// and sending messages. The returned Ready() *must* be handled and subsequently
+// passed back via Advance().
+pub fn (rn: mut RawNode<S>)->ready() Ready {
+    let rd: Ready = rn.ready_without_accept()
+    rn->accept_ready(rd)
+    return rd
+}
+
+// readyWithoutAccept returns a Ready. This is a read-only operation, i.e. there
+// is no obligation that the Ready must be handled.
+fn (rn: RawNode<S>).ready_without_accept() Ready {
+    let r: Raft<S> = rn.raft
+
+    var rd = Ready{
+        read_states: List<ReadState>.new(),
+        entries: r.raft_log.next_unstable_ents().clone(),
+        committed_entries: r.raft_log.next_committed_ents(rn.apply_unstable_entries()),
+        messages: r.msgs.clone(),
+        ..
+    }
+    let soft_st: SoftState = r.soft_state()
+    if soft_st != rn.prev_soft_st {
+        rd.soft_state = soft_st
+    }
+    let hard_st: raftpb::HardState = r.hard_state()
+    if !is_hard_state_equal(hard_st, rn.prev_hard_st) {
+        rd.hard_state = hard_st
+    }
+    if r.raft_log.has_next_unstable_snapshot() {
+        rd.snapshot = r.raft_log.next_unstable_snapshot()
+    }
+    if r.read_states.len() != 0 {
+        rd.read_states = r.read_states.clone()
+    }
+    rd.must_sync = must_sync(hard_st, rn.prev_hard_st, rd.entries.len())
+
+    if rn.async_storage_writes {
+        // If async storage writes are enabled, enqueue messages to
+        // local storage threads, where applicable.
+        if r.need_storage_append_msg(rd) {
+            let m: raftpb::Message = r.new_storage_append_msg(rd)
+            rd.messages->push(own m)
+        }
+        if rd.need_storage_apply_msg() {
+            let m: raftpb::Message = r.new_storage_apply_msg(rd)
+            rd.messages->push(own m)
+        }
+    } else {
+        // If async storage writes are disabled, immediately enqueue
+        // msgsAfterAppend to be sent out. The Ready struct contract
+        // mandates that Messages cannot be sent until after Entries
+        // are written to stable storage.
+        for m in r.msgs_after_append {
+            if m.get_to() != r.id {
+                rd.messages->push(m.clone())
+            }
+        }
+    }
+
+    return rd
+}
+
+// MustSync returns true if the hard state and count of Raft entries indicate
+// that a synchronous write to persistent storage is required.
+pub fn must_sync(st: raftpb::HardState, prevst: raftpb::HardState, entsnum: usize) bool {
+    // Persistent state on all servers:
+    // (Updated on stable storage before responding to RPCs)
+    // currentTerm
+    // votedFor
+    // log entries[]
+    return entsnum != 0 || st.get_vote() != prevst.get_vote() || st.get_term() != prevst.get_term()
+}
+
+fn (r: Raft<S>).need_storage_append_msg(rd: Ready) bool {
+    // Return true if log entries, hard state, or a snapshot need to be written
+    // to stable storage. Also return true if any messages are contingent on all
+    // prior MsgStorageAppend being processed.
+    return (
+        rd.entries.len() > 0
+        || !is_empty_hard_state(rd.hard_state)
+        || !is_empty_snap(rd.snapshot)
+        || r.msgs_after_append.len() > 0
+    )
+}
+
+fn (r: Raft<S>).need_storage_append_resp_msg(rd: Ready) bool {
+    // Return true if raft needs to hear about stabilized entries or an applied
+    // snapshot. See the comment in newStorageAppendRespMsg, which explains why
+    // we check hasNextOrInProgressUnstableEnts instead of len(rd.Entries) > 0.
+    return r.raft_log.has_next_or_in_progress_unstable_ents() || !is_empty_snap(rd.snapshot)
+}
+
+// newStorageAppendMsg creates the message that should be sent to the local
+// append thread to instruct it to append log entries, write an updated hard
+// state, and apply a snapshot. The message also carries a set of responses
+// that should be delivered after the rest of the message is processed. Used
+// with AsyncStorageWrites.
+fn (r: Raft<S>).new_storage_append_msg(rd: Ready) raftpb::Message {
+    var m = raftpb::Message{
+        type: raftpb::MessageType.MsgStorageAppend,
+        to: LOCAL_APPEND_THREAD,
+        from: r.id,
+        entries: rd.entries.clone(),
+        responses: List<raftpb::Message>.new(),
+        ..
+    }
+    let hs: ?raftpb::HardState = rd.hard_state
+    if hs != null && !is_empty_hard_state(hs) {
+        // If the Ready includes a HardState update, assign each of its fields
+        // to the corresponding fields in the Message. This allows clients to
+        // reconstruct the HardState and save it to stable storage.
+        //
+        // If the Ready does not include a HardState update, make sure to not
+        // assign a value to any of the fields so that a HardState reconstructed
+        // from them will be empty (return true from raft.IsEmptyHardState).
+        m.term = hs.get_term()
+        m.vote = hs.get_vote()
+        m.commit = hs.get_commit()
+    }
+    if !is_empty_snap(rd.snapshot) {
+        m.snapshot = rd.snapshot.clone()
+    }
+    // Attach all messages in msgsAfterAppend as responses to be delivered after
+    // the message is processed, along with a self-directed MsgStorageAppendResp
+    // to acknowledge the entry stability.
+    //
+    // NB: it is important for performance that MsgStorageAppendResp message be
+    // handled after self-directed MsgAppResp messages on the leader (which will
+    // be contained in msgsAfterAppend). This ordering allows the MsgAppResp
+    // handling to use a fast-path in r.raftLog.term() before the newly appended
+    // entries are removed from the unstable log.
+    m.responses = r.msgs_after_append.clone()
+    if r.need_storage_append_resp_msg(rd) {
+        m.responses->push(r.new_storage_append_resp_msg(rd))
+    }
+    return m
+}
+
+// newStorageAppendRespMsg creates the message that should be returned to node
+// after the unstable log entries, hard state, and snapshot in the current Ready
+// (along with those in all prior Ready structs) have been saved to stable
+// storage.
+fn (r: Raft<S>).new_storage_append_resp_msg(rd: Ready) raftpb::Message {
+    var m = raftpb::Message{
+        type: raftpb::MessageType.MsgStorageAppendResp,
+        to: r.id,
+        from: LOCAL_APPEND_THREAD,
+        // Dropped after term change, see below.
+        term: r.term,
+        entries: List<raftpb::Entry>.new(),
+        responses: List<raftpb::Message>.new(),
+        ..
+    }
+    if r.raft_log.has_next_or_in_progress_unstable_ents() {
+        // If the raft log has unstable entries, attach the last index and term of the
+        // append to the response message. This (index, term) tuple will be handed back
+        // and consulted when the stability of those log entries is signaled to the
+        // unstable. If the (index, term) match the unstable log by the time the
+        // response is received (unstable.stableTo), the unstable log can be truncated.
+        //
+        // However, with just this logic, there would be an ABA problem[^1] that could
+        // lead to the unstable log and the stable log getting out of sync temporarily
+        // and leading to an inconsistent view. Consider the following example with 5
+        // nodes, A B C D E:
+        //
+        //  1. A is the leader.
+        //  2. A proposes some log entries but only B receives these entries.
+        //  3. B gets the Ready and the entries are appended asynchronously.
+        //  4. A crashes and C becomes leader after getting a vote from D and E.
+        //  5. C proposes some log entries and B receives these entries, overwriting the
+        //     previous unstable log entries that are in the process of being appended.
+        //     The entries have a larger term than the previous entries but the same
+        //     indexes. It begins appending these new entries asynchronously.
+        //  6. C crashes and A restarts and becomes leader again after getting the vote
+        //     from D and E.
+        //  7. B receives the entries from A which are the same as the ones from step 2,
+        //     overwriting the previous unstable log entries that are in the process of
+        //     being appended from step 5. The entries have the original terms and
+        //     indexes from step 2. Recall that log entries retain their original term
+        //     numbers when a leader replicates entries from previous terms. It begins
+        //     appending these new entries asynchronously.
+        //  8. The asynchronous log appends from the first Ready complete and stableTo
+        //     is called.
+        //  9. However, the log entries from the second Ready are still in the
+        //     asynchronous append pipeline and will overwrite (in stable storage) the
+        //     entries from the first Ready at some future point. We can't truncate the
+        //     unstable log yet or a future read from Storage might see the entries from
+        //     step 5 before they have been replaced by the entries from step 7.
+        //     Instead, we must wait until we are sure that the entries are stable and
+        //     that no in-progress appends might overwrite them before removing entries
+        //     from the unstable log.
+        //
+        // To prevent these kinds of problems, we also attach the current term to the
+        // MsgStorageAppendResp (above). If the term has changed by the time the
+        // MsgStorageAppendResp if returned, the response is ignored and the unstable
+        // log is not truncated. The unstable log is only truncated when the term has
+        // remained unchanged from the time that the MsgStorageAppend was sent to the
+        // time that the MsgStorageAppendResp is received, indicating that no-one else
+        // is in the process of truncating the stable log.
+        //
+        // However, this replaces a correctness problem with a liveness problem. If we
+        // only attempted to truncate the unstable log when appending new entries but
+        // also occasionally dropped these responses, then quiescence of new log entries
+        // could lead to the unstable log never being truncated.
+        //
+        // To combat this, we attempt to truncate the log on all MsgStorageAppendResp
+        // messages where the unstable log is not empty, not just those associated with
+        // entry appends. This includes MsgStorageAppendResp messages associated with an
+        // updated HardState, which occur after a term change.
+        //
+        // In other words, we set Index and LogTerm in a block that looks like:
+        //
+        //  if r.raftLog.hasNextOrInProgressUnstableEnts() { ... }
+        //
+        // not like:
+        //
+        //  if len(rd.Entries) > 0 { ... }
+        //
+        // To do so, we attach r.raftLog.lastIndex() and r.raftLog.lastTerm(), not the
+        // (index, term) of the last entry in rd.Entries. If rd.Entries is not empty,
+        // these will be the same. However, if rd.Entries is empty, we still want to
+        // attest that this (index, term) is correct at the current term, in case the
+        // MsgStorageAppend that contained the last entry in the unstable slice carried
+        // an earlier term and was dropped.
+        //
+        // A MsgStorageAppend with a new term is emitted on each term change. This is
+        // the same condition that causes MsgStorageAppendResp messages with earlier
+        // terms to be ignored. As a result, we are guaranteed that, assuming a bounded
+        // number of term changes, there will eventually be a MsgStorageAppendResp
+        // message that is not ignored. This means that entries in the unstable log
+        // which have been appended to stable storage will eventually be truncated and
+        // dropped from memory.
+        //
+        // [^1]: https://en.wikipedia.org/wiki/ABA_problem
+        let last: EntryId = r.raft_log.last_entry_id()
+        m.index = last.index
+        m.log_term = last.term
+    }
+    if !is_empty_snap(rd.snapshot) {
+        m.snapshot = rd.snapshot.clone()
+    }
+    return m
+}
+
+fn (rd: Ready).need_storage_apply_msg() bool {
+    return rd.committed_entries.len() > 0
+}
+
+fn (rd: Ready).need_storage_apply_resp_msg() bool {
+    return rd.need_storage_apply_msg()
+}
+
+// newStorageApplyMsg creates the message that should be sent to the local
+// apply thread to instruct it to apply committed log entries. The message
+// also carries a response that should be delivered after the rest of the
+// message is processed. Used with AsyncStorageWrites.
+fn (r: Raft<S>).new_storage_apply_msg(rd: Ready) raftpb::Message {
+    let ents: []raftpb::Entry = rd.committed_entries
+    return raftpb::Message{
+        type: raftpb::MessageType.MsgStorageApply,
+        to: LOCAL_APPLY_THREAD,
+        from: r.id,
+        term: 0,  // committed entries don't apply under a specific term
+        entries: ents.clone(),
+        responses: List<raftpb::Message>.from([r.new_storage_apply_resp_msg(ents)]),
+        ..
+    }
+}
+
+// newStorageApplyRespMsg creates the message that should be returned to node
+// after the committed entries in the current Ready (along with those in all
+// prior Ready structs) have been applied to the local state machine.
+fn (r: Raft<S>).new_storage_apply_resp_msg(ents: []raftpb::Entry) raftpb::Message {
+    return raftpb::Message{
+        type: raftpb::MessageType.MsgStorageApplyResp,
+        to: r.id,
+        from: LOCAL_APPLY_THREAD,
+        term: 0,  // committed entries don't apply under a specific term
+        entries: ents.clone(),
+        responses: List<raftpb::Message>.new(),
+        ..
+    }
+}
+
+// acceptReady is called when the consumer of the RawNode has decided to go
+// ahead and handle a Ready. Nothing must alter the state of the RawNode between
+// this call and the prior call to Ready().
+fn (rn: mut RawNode<S>)->accept_ready(rd: Ready) {
+    if rd.soft_state != null {
+        rn.prev_soft_st = rd.soft_state
+    }
+    let hs: ?raftpb::HardState = rd.hard_state
+    if hs != null && !is_empty_hard_state(hs) {
+        rn.prev_hard_st = hs
+    }
+    if rd.read_states.len() != 0 {
+        rn.raft.read_states = List<ReadState>.new()
+    }
+    if !rn.async_storage_writes {
+        if rn.steps_on_advance.len() != 0 {
+            panic("two accepted Ready structs without call to Advance")
+        }
+        for m in rn.raft.msgs_after_append {
+            if m.get_to() == rn.raft.id {
+                rn.steps_on_advance->push(m.clone())
+            }
+        }
+        if rn.raft.need_storage_append_resp_msg(rd) {
+            rn.steps_on_advance->push(rn.raft.new_storage_append_resp_msg(rd))
+        }
+        if rd.need_storage_apply_resp_msg() {
+            rn.steps_on_advance->push(rn.raft.new_storage_apply_resp_msg(rd.committed_entries))
+        }
+    }
+    rn.raft.msgs = List<raftpb::Message>.new()
+    rn.raft.msgs_after_append = List<raftpb::Message>.new()
+    rn.raft.raft_log->accept_unstable()
+    if rd.committed_entries.len() > 0 {
+        let ents: []raftpb::Entry = rd.committed_entries
+        let index: u64 = ents[ents.len() - 1].get_index()
+        rn.raft.raft_log->accept_applying(index, ents_size(ents), rn.apply_unstable_entries())
+    }
+}
+
+// applyUnstableEntries returns whether entries are allowed to be applied once
+// they are known to be committed but before they have been written locally to
+// stable storage.
+fn (rn: RawNode<S>).apply_unstable_entries() bool {
+    return !rn.async_storage_writes
+}
+
+// HasReady called when RawNode user need to check if any Ready pending.
+pub fn (rn: RawNode<S>).has_ready() bool {
+    // TODO(nvanbenschoten): order these cases in terms of cost and frequency.
+    let r: Raft<S> = rn.raft
+    if r.soft_state() != rn.prev_soft_st {
+        return true
+    }
+    let hard_st: raftpb::HardState = r.hard_state()
+    if !is_empty_hard_state(hard_st) && !is_hard_state_equal(hard_st, rn.prev_hard_st) {
+        return true
+    }
+    if r.raft_log.has_next_unstable_snapshot() {
+        return true
+    }
+    if r.msgs.len() > 0 || r.msgs_after_append.len() > 0 {
+        return true
+    }
+    if (
+        r.raft_log.has_next_unstable_ents()
+        || r.raft_log.has_next_committed_ents(rn.apply_unstable_entries())
+    ) {
+        return true
+    }
+    if r.read_states.len() != 0 {
+        return true
+    }
+    return false
+}
+
+// Advance notifies the RawNode that the application has applied and saved
+// progress in the last Ready results. Go's parameter (the Ready, unused, kept
+// there for compatibility) → none.
+//
+// NOTE: Advance must not be called when using AsyncStorageWrites. Response messages from
+// the local append and apply threads take its place.
+pub fn (rn: mut RawNode<S>)->advance() {
+    // The actions performed by this function are encoded into stepsOnAdvance in
+    // acceptReady. In earlier versions of this library, they were computed from
+    // the provided Ready struct.
+    if rn.async_storage_writes {
+        panic("Advance must not be called when using AsyncStorageWrites")
+    }
+    let steps: List<raftpb::Message> = mem::replace(
+        mut rn.steps_on_advance,
+        List<raftpb::Message>.new(),
+    )
+    for m in steps {
+        if rn.raft->step(m).error != null {}
+    }
+}
+
+// Status returns the current status of the given group. This allocates, see
+// BasicStatus and WithProgress for allocation-friendlier choices.
+pub fn (rn: RawNode<S>).status() Status {
+    return rn.raft.get_status()
+}
+
+// BasicStatus returns a BasicStatus. Notably this does not contain the
+// Progress map; see WithProgress for an allocation-free way to inspect it.
+pub fn (rn: RawNode<S>).basic_status() BasicStatus {
+    return rn.raft.get_basic_status()
+}
+
+// ProgressType indicates the type of replica a Progress corresponds to.
+pub enum ProgressType implements std::Equality {
+    // ProgressTypePeer accompanies a Progress for a regular peer replica.
+    Peer,
+    // ProgressTypeLearner accompanies a Progress for a learner replica.
+    Learner,
+}
+
+// What WithProgress hands its visitor for one replica.
+pub struct ProgressVisit {
+    pub id: u64,
+    pub type: ProgressType,
+    pub progress: tracker::Progress,
+}
+
+// WithProgress is a helper to introspect the Progress for this node and its
+// peers, in ID order: `for p in rn.with_progress() { … }`.
+pub iterator (rn: RawNode<S>).with_progress() ProgressVisit {
+    for id in rn.raft.trk.visit() {
+        let pr: tracker::Progress = rn.raft.trk.progress.at(id)
+        let typ: ProgressType
+        if pr.is_learner {
+            typ = ProgressType.Learner
+        } else {
+            typ = ProgressType.Peer
+        }
+        yield ProgressVisit{ id: id, type: typ, progress: pr.clone() }
+    }
+}
+
+// ReportUnreachable reports the given node is not reachable for the last send.
+pub fn (rn: mut RawNode<S>)->report_unreachable(id: u64) {
+    var m: raftpb::Message = local_message(raftpb::MessageType.MsgUnreachable)
+    m.from = id
+    if rn.raft->step(m).error != null {}
+}
+
+// ReportSnapshot reports the status of the sent snapshot.
+pub fn (rn: mut RawNode<S>)->report_snapshot(id: u64, status: SnapshotStatus) {
+    let rej: bool = status == SnapshotStatus.Failure
+
+    var m: raftpb::Message = local_message(raftpb::MessageType.MsgSnapStatus)
+    m.from = id
+    m.reject = rej
+    if rn.raft->step(m).error != null {}
+}
+
+// TransferLeader tries to transfer leadership to the given transferee.
+pub fn (rn: mut RawNode<S>)->transfer_leader(transferee: u64) {
+    var m: raftpb::Message = local_message(raftpb::MessageType.MsgTransferLeader)
+    m.from = transferee
+    if rn.raft->step(m).error != null {}
+}
+
+// ForgetLeader forgets a follower's current leader, changing it to None.
+// See upstream's (Node).ForgetLeader for details.
+pub fn (rn: mut RawNode<S>)->forget_leader() !StepError {
+    try rn.raft->step(local_message(raftpb::MessageType.MsgForgetLeader))
+}
+
+// ReadIndex requests a read state. The read state will be set in ready.
+// Read State has a read index. Once the application advances further than the read
+// index, any linearizable read requests issued before the read request can be
+// processed safely. The read state will have the same rctx attached.
+pub fn (rn: mut RawNode<S>)->read_index(rctx: ?[]u8) {
+    var m: raftpb::Message = local_message(raftpb::MessageType.MsgReadIndex)
+    m.entries->push(proposal_entry(rctx))
+    if rn.raft->step(m).error != null {}
+}
+
+// Sets the randomized election timeout, which the node otherwise draws itself:
+// for tests outside this module that need a fixed one (Go's test-only
+// SetRandomizedElectionTimeout, which the interaction tests use).
+pub fn (rn: mut RawNode<S>)->set_randomized_election_timeout(v: i64) {
+    rn.raft.randomized_election_timeout = v
+}
+
+// A message with only its type set, as the methods above start theirs.
+fn local_message(t: raftpb::MessageType) raftpb::Message {
+    return raftpb::Message{
+        type: t,
+        entries: List<raftpb::Entry>.new(),
+        responses: List<raftpb::Message>.new(),
+        ..
+    }
+}
+
+// `&pb.Entry{Data: data}`: null data stays unset.
+fn proposal_entry(data: ?[]u8) raftpb::Entry {
+    if data == null {
+        return raftpb::Entry{ .. }
+    }
+    return raftpb::Entry{ data: data.clone(), .. }
+}
