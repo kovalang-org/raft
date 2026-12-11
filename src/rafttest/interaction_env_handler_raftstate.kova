@@ -1,0 +1,39 @@
+// Copyright 2021 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft rafttest/interaction_env_handler_raftstate.go; modified.
+
+import raft
+
+// isVoter checks whether node id is in the voter list within st.
+fn is_voter(id: u64, st: raft::Status) bool {
+    return st.config.voters.ids().contains(id)
+}
+
+// handleRaftState pretty-prints the raft state for all nodes to the output buffer.
+// For each node, the information is based on its own configuration view.
+fn (env: mut InteractionEnv)->handle_raft_state() {
+    for i in 0..<env.nodes.len() {
+        let st: raft::Status = env.nodes[i].raw_node.status()
+        let voter_status: String
+        if is_voter(st.basic.id, st) {
+            voter_status = "(Voter)"
+        } else {
+            voter_status = "(Non-Voter)"
+        }
+        env->write_string(
+            "${st.basic.id}: ${st.basic.soft_state.raft_state} ${voter_status} Term:${st.basic.hard_state.get_term()} Lead:${st.basic.soft_state.lead}\n",
+        )
+    }
+}

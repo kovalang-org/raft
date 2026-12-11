@@ -1,0 +1,111 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft rafttest/interaction_env.go; modified.
+
+import raft
+import raft::datadriven
+import raft::raftpb
+import std::mem
+
+// Node is a member of a raft group tested via an InteractionEnv.
+pub struct Node {
+    // The node, owning its storage (`raw_node->storage()`), which also holds
+    // the snapshot history.
+    pub raw_node: raft::RawNode<SnapOverrideStorage>,
+
+    // The fields of the node's Config the environment reads (the Config
+    // itself moved into the node).
+    pub id: u64,
+    pub election_tick: i64,
+    pub heartbeat_tick: i64,
+    pub async_storage_writes: bool,
+
+    pub append_work: List<raftpb::Message>,  // MsgStorageAppend
+    pub apply_work: List<raftpb::Message>,  // MsgStorageApply
+}
+
+// InteractionEnv facilitates testing of complex interactions between the
+// members of a raft group.
+pub struct InteractionEnv implements datadriven::Handler {
+    pub nodes: List<Node>,
+    pub messages: List<raftpb::Message>,  // in-flight messages
+
+    pub output: RedirectLogger,
+}
+
+// NewInteractionEnv initializes an InteractionEnv.
+pub fn InteractionEnv.new() InteractionEnv {
+    return InteractionEnv{
+        nodes: List<Node>.new(),
+        messages: List<raftpb::Message>.new(),
+        output: RedirectLogger.new(),
+    }
+}
+
+// What withIndent(f) does before f: output written from here on is
+// collected apart. Returns the output so far, for `end_indent`.
+fn (env: mut InteractionEnv)->begin_indent() String {
+    env->flush_logs()
+    return mem::replace(mut env.output.builder, "")
+}
+
+// What withIndent(f) does after f: appends the output collected since
+// `begin_indent`, each line indented by two spaces, to `orig`, which becomes
+// the output again.
+fn (env: mut InteractionEnv)->end_indent(orig: own String) {
+    env->flush_logs()
+    let inner: String = mem::replace(mut env.output.builder, own orig)
+    for line in inner.lines() {
+        env.output.builder->append("  ${line}\n")
+    }
+}
+
+// Moves the lines the nodes logged into the output, as Go's nodes, sharing
+// the env's logger, write them as they log. Only one node runs at a time, so
+// flushing before each write keeps upstream's order.
+fn (env: mut InteractionEnv)->flush_logs() {
+    for i in 0..<env.nodes.len() {
+        let lines: List<raft::LogLine> = env.nodes[i].raw_node->logger()->take()
+        for line in lines {
+            env.output->log(line)
+        }
+    }
+}
+
+// Writes `s` to the output after what the nodes logged before it.
+fn (env: mut InteractionEnv)->write_string(s: String) {
+    env->flush_logs()
+    env.output->write_string(s)
+}
+
+// raftConfigStub sets up a raft.Config stub with reasonable testing defaults.
+// In particular, no limits are set. It is not a complete config: ID and Storage
+// must be set for each node using the stub as a template (its storage is an
+// empty placeholder).
+fn raft_config_stub() raft::Config<SnapOverrideStorage> {
+    return raft::Config<SnapOverrideStorage>{
+        id: 0,
+        election_tick: 3,
+        heartbeat_tick: 1,
+        storage: SnapOverrideStorage.new(),
+        max_size_per_msg: u64.MAX,
+        max_inflight_msgs: i64(i32.MAX),
+        ..
+    }
+}
+
+fn default_entry_formatter(b: []u8) String {
+    return raft::quote(b)
+}

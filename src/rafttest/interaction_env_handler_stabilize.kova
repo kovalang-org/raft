@@ -1,0 +1,170 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft rafttest/interaction_env_handler_stabilize.go; modified.
+
+import raft
+import raft::datadriven
+import raft::raftpb
+import std::mem
+
+fn (env: mut InteractionEnv)->handle_stabilize(d: datadriven::TestData) !EnvError {
+    let idxs: List<usize> = node_idxs(d)  // skips key=value args
+    var old: ?raft::LogLevel = null
+    for arg in d.cmd_args {
+        for i in 0..<arg.vals.len() {
+            match arg.key {
+                "log-level" => {
+                    // Go defers restoring the level; the restore below runs
+                    // on every path out.
+                    if old == null {
+                        old = env.output.lvl
+                    }
+                    let r: !EnvError = env->log_level(arg.scan_string(i))
+                    if r.error != null {
+                        env->restore_log_level(old)
+                        return r.error
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let r: !EnvError = env->stabilize(idxs)
+    env->restore_log_level(old)
+    if r.error != null {
+        return r.error
+    }
+}
+
+fn (env: mut InteractionEnv)->restore_log_level(old: ?raft::LogLevel) {
+    if old != null {
+        env->flush_logs()
+        env.output.lvl = old
+    }
+}
+
+// Stabilize repeatedly runs Ready handling on and message delivery to the set
+// of nodes specified via the idxs slice until reaching a fixed point (all
+// nodes if idxs is empty).
+pub fn (env: mut InteractionEnv)->stabilize(idxs: []usize) !EnvError {
+    var nodes = List<usize>.new()
+    if idxs.len() != 0 {
+        nodes->append(idxs)
+    } else {
+        for i in 0..<env.nodes.len() {
+            nodes->push(i)
+        }
+    }
+
+    for {
+        var done = true
+        for idx in nodes {
+            if env.nodes[idx].raw_node.has_ready() {
+                env->write_string("> ${idx + 1} handling Ready\n")
+                let orig: String = env->begin_indent()
+                let r: !EnvError = env->process_ready(idx)
+                env->end_indent(own orig)
+                if r.error != null {
+                    return r.error
+                }
+                done = false
+            }
+        }
+        for idx in nodes {
+            let id: u64 = env.nodes[idx].raw_node.status().basic.id
+            // NB: we check the messages just to see whether to print the header.
+            // DeliverMsgs will extract them.
+            var any = false
+            for msg in env.messages {
+                if split_msgs_takes(msg, id, null, false) {
+                    any = true
+                    break
+                }
+            }
+            if any {
+                env->write_string("> ${id} receiving messages\n")
+                let orig: String = env->begin_indent()
+                env->deliver_msgs(null, [Recipient{ id: id, drop: false }])
+                env->end_indent(own orig)
+                done = false
+            }
+        }
+        for idx in nodes {
+            if env.nodes[idx].append_work.len() > 0 {
+                env->write_string("> ${idx + 1} processing append thread\n")
+                for env.nodes[idx].append_work.len() > 0 {
+                    let orig: String = env->begin_indent()
+                    let r: !EnvError = env->process_append_thread(idx)
+                    env->end_indent(own orig)
+                    if r.error != null {
+                        return r.error
+                    }
+                }
+                done = false
+            }
+        }
+        for idx in nodes {
+            if env.nodes[idx].apply_work.len() > 0 {
+                env->write_string("> ${idx + 1} processing apply thread\n")
+                for env.nodes[idx].apply_work.len() > 0 {
+                    let orig: String = env->begin_indent()
+                    // Go drops this error.
+                    if env->process_apply_thread(idx).error != null {}
+                    env->end_indent(own orig)
+                }
+                done = false
+            }
+        }
+        if done {
+            return
+        }
+    }
+}
+
+// splitMsgs extracts messages for the given recipient of the given type (null
+// for all types) from env.messages, and returns them; the remainder stays.
+fn (env: mut InteractionEnv)->split_msgs(
+    to: u64,
+    typ: ?raftpb::MessageType,
+    drop: bool,
+) List<raftpb::Message> {
+    // NB: this method does not reorder messages.
+    var to_msgs = List<raftpb::Message>.new()
+    var msgs: List<raftpb::Message> = mem::replace(mut env.messages, List<raftpb::Message>.new())
+    for let msg = msgs->pop_first() {
+        if split_msgs_takes(msg, to, typ, drop) {
+            to_msgs->push(own msg)
+        } else {
+            env.messages->push(own msg)
+        }
+    }
+    return to_msgs
+}
+
+// Whether splitMsgs extracts msg.
+fn split_msgs_takes(msg: raftpb::Message, to: u64, typ: ?raftpb::MessageType, drop: bool) bool {
+    return (
+        msg.get_to() == to && !(drop && is_local_msg(msg)) && (typ == null || msg.get_type() == typ)
+    )
+}
+
+// Don't drop local messages, which require reliable delivery.
+fn is_local_msg(msg: raftpb::Message) bool {
+    return (
+        msg.get_from() == msg.get_to()
+        || raft::is_local_msg_target(msg.get_from())
+        || raft::is_local_msg_target(msg.get_to())
+    )
+}

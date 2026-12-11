@@ -159,6 +159,16 @@ raft (root):
 
 rafttest:
 
+- `InteractionOpts` → none: `OnConfig` has no caller upstream, and `SetRandomizedElectionTimeout` is `rn->set_randomized_election_timeout`, public; `NewInteractionEnv(opts)` → `InteractionEnv.new()`.
+- `RedirectLogger` (the nodes' `raft.Logger`, writing into the output as they log) → `RedirectLogger{ builder, lvl }`, the output only: each node logs into its own `raft::Logger` (Debug and up) and the env moves those lines into the output, filtered by `lvl`, before each write and at the end of each command (`flush_logs`). One node runs at a time, so upstream's order holds. `Lvl int` → `raft::LogLevel`.
+- `withIndent(func())` → `begin_indent()` / `end_indent(orig)` around the call (a closure can't change what it captures); errors are returned after `end_indent`.
+- `Node` (embedding `*RawNode` and `Storage`, holding `*Config` and `History`) → `Node{ raw_node, id, election_tick, heartbeat_tick, async_storage_writes, append_work, apply_work }`: the config moves into the node, so the fields the env reads are copied out; the storage is `raw_node->storage()`.
+- `Storage` (interface) + `snapOverrideStorage` (its `Snapshot` a closure over the node's `History`) → `SnapOverrideStorage{ storage: MemoryStorage, history }`, implementing `raft::Storage` (its `snapshot()` the last of `history`) plus `set_hard_state`, `apply_snapshot`, `compact`, `append`.
+- `add-nodes content=…` → the snapshot's data, as its doc says; Go's `arg.Scan` can't fill a `[]byte`, so there it fails the test (no scenario uses it).
+- Handlers' `error` → `!EnvError{ text }`, the text Go prints; `t.Fatal` on bad arguments → `panic`. `stabilize log-level=…`'s `defer` → the old level restored on every path out.
+- `splitMsgs(msgs, to, typ, drop) (toMsgs, rmdr)` → `env->split_msgs(to, typ, drop)`, moving the matches out of `env.messages`; stabilize's peek → `split_msgs_takes(msg, …)` over `env.messages`. Message type `-1` (all) → `null`; `MessageType_value[s]` → `message_type_value(s)`.
+- `TestInteraction` (root package `raft_test`) → `interaction.test.kova` here, one test per file (`TestInteraction/<file>`).
+
 ## Not ported
 
 - `node.go`, `rafttest/node.go`, `rafttest/network.go`: the goroutine wrapper and its test network; the API is `RawNode`, as in raft-rs. `node.go`'s types the rest uses (`SoftState`, `Ready`, `Peer`, `SnapshotStatus`, `IsEmptyHardState`, `IsEmptySnap`) are in `src/node.kova`.
@@ -183,5 +193,5 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 | quorum | 274 | 270 | 404 | 424 |
 | tracker | 664 | 640 | 396 | 463 |
 | confchange | 502 | 535 | 342 | 347 |
-| rafttest | 1304 | 2 | 0 | 0 |
+| rafttest | 1304 | 1291 | 0 | 129 |
 | datadriven (cockroachdb/datadriven, not upstream) | – | 619 | – | 150 |

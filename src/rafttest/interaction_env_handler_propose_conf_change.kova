@@ -1,0 +1,84 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft rafttest/interaction_env_handler_propose_conf_change.go; modified.
+
+import raft
+import raft::datadriven
+import raft::raftpb
+
+fn (env: mut InteractionEnv)->handle_propose_conf_change(d: datadriven::TestData) !EnvError {
+    let idx: usize = first_as_node_idx(d)
+    var v1 = false
+    var transition = raftpb::ConfChangeTransition.Auto
+    for arg in d.cmd_args[1..] {
+        for val in arg.vals {
+            match arg.key {
+                "v1" => {
+                    match val {
+                        "1", "t", "T", "TRUE", "true", "True" => v1 = true
+                        "0", "f", "F", "FALSE", "false", "False" => v1 = false
+                        _ => {
+                            return EnvError{
+                                text: "strconv.ParseBool: parsing ${raft::quote(val)}: invalid syntax",
+                            }
+                        }
+                    }
+                }
+                "transition" => {
+                    match val {
+                        "auto" => transition = raftpb::ConfChangeTransition.Auto
+                        "implicit" => transition = raftpb::ConfChangeTransition.JointImplicit
+                        "explicit" => transition = raftpb::ConfChangeTransition.JointExplicit
+                        _ => return EnvError{ text: "unknown transition ${val}" }
+                    }
+                }
+                _ => return EnvError{ text: "unknown command ${arg.key}" }
+            }
+        }
+    }
+
+    let ccs: List<raftpb::ConfChangeSingle>!raftpb::ConfChangesError = raftpb::conf_changes_from_string(
+        d.input,
+    )
+    if ccs.error != null {
+        return EnvError{ text: "${ccs.error}" }
+    }
+
+    let c: raftpb::ConfChangeI
+    if v1 {
+        if ccs.len() > 1 || transition != raftpb::ConfChangeTransition.Auto {
+            return EnvError{ text: "v1 conf change can only have one operation and no transition" }
+        }
+        c = raftpb::ConfChangeI.V1{
+            cc: raftpb::ConfChange{ type: ccs[0].get_type(), node_id: ccs[0].get_node_id(), .. },
+        }
+    } else {
+        c = raftpb::ConfChangeI.V2{
+            cc: raftpb::ConfChangeV2{ transition: transition, changes: ccs.clone(), .. },
+        }
+    }
+    try env->propose_conf_change(idx, c)
+}
+
+// ProposeConfChange proposes a configuration change on the node with the given index.
+pub fn (env: mut InteractionEnv)->propose_conf_change(
+    idx: usize,
+    c: raftpb::ConfChangeI,
+) !EnvError {
+    let r: !raft::StepError = env.nodes[idx].raw_node->propose_conf_change(c)
+    if r.error != null {
+        return EnvError{ text: "${r.error}" }
+    }
+}

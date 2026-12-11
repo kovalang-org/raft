@@ -1,0 +1,68 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft rafttest/interaction_env_logger.go; modified.
+
+import raft
+
+// The output of an InteractionEnv: what the handlers write and the lines the
+// nodes log at `lvl` or above. Go's RedirectLogger is the nodes' raft.Logger
+// itself; here each node collects its lines in its own raft::Logger and the
+// env moves them in (`flush_logs`).
+pub struct RedirectLogger {
+    pub builder: String,
+    // Debug by default; None drops everything, the handlers' output too.
+    pub lvl: raft::LogLevel = raft::LogLevel.Debug,
+}
+
+pub fn RedirectLogger.new() RedirectLogger {
+    return RedirectLogger{ builder: "", .. }
+}
+
+// Go's printf: the level's name, the text, and a newline unless the text
+// ends in one.
+pub fn (l: mut RedirectLogger)->log(line: raft::LogLine) {
+    if rank(l.lvl) <= rank(line.level) {
+        l.builder->append("${line.level} ${line.text}")
+        if !line.text.ends_with("\n") {
+            l.builder->append("\n")
+        }
+    }
+}
+
+// Go's lvlNames index: 0 = DEBUG, 1 = INFO, 2 = WARNING, 3 = ERROR, 4 = FATAL,
+// 5 = NONE.
+fn rank(lvl: raft::LogLevel) u8 {
+    match lvl {
+        raft::LogLevel.Debug => return 0
+        raft::LogLevel.Info => return 1
+        raft::LogLevel.Warn => return 2
+        raft::LogLevel.Error => return 3
+        raft::LogLevel.Fatal => return 4
+        raft::LogLevel.None => return 5
+    }
+}
+
+// Override StringBuilder write methods to silence them under NONE.
+
+pub fn (l: RedirectLogger).quiet() bool {
+    return l.lvl == raft::LogLevel.None
+}
+
+pub fn (l: mut RedirectLogger)->write_string(s: String) {
+    if l.quiet() {
+        return
+    }
+    l.builder->append(s)
+}

@@ -1,0 +1,177 @@
+// Copyright 2019 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft interaction_test.go; modified.
+
+import raft::datadriven
+import std
+import std::testing
+
+// Go's one test walking testdata/ is one test per file here, named as Go's subtests.
+//
+// NB: if this test fails, run `DATADRIVEN_REWRITE=1 tools/kova test src/rafttest` and
+// inspect the diff. Only commit the changes if you understand what caused them and if
+// they are desired.
+
+const TESTDATA_FILES: [28]String = [
+    "async_storage_writes.txt",
+    "async_storage_writes_append_aba_race.txt",
+    "campaign.txt",
+    "campaign_learner_must_vote.txt",
+    "checkquorum.txt",
+    "confchange_disable_validation.txt",
+    "confchange_v1_add_single.txt",
+    "confchange_v1_remove_leader.txt",
+    "confchange_v1_remove_leader_stepdown.txt",
+    "confchange_v2_add_double_auto.txt",
+    "confchange_v2_add_double_implicit.txt",
+    "confchange_v2_add_single_auto.txt",
+    "confchange_v2_add_single_explicit.txt",
+    "confchange_v2_replace_leader.txt",
+    "confchange_v2_replace_leader_stepdown.txt",
+    "forget_leader.txt",
+    "forget_leader_prevote_checkquorum.txt",
+    "forget_leader_read_only_lease_based.txt",
+    "heartbeat_resp_recovers_from_probing.txt",
+    "lagging_commit.txt",
+    "prevote.txt",
+    "prevote_checkquorum.txt",
+    "probe_and_replicate.txt",
+    "replicate_pause.txt",
+    "single_node.txt",
+    "slow_follower_after_compaction.txt",
+    "snapshot_succeed_via_app_resp.txt",
+    "snapshot_succeed_via_app_resp_behind.txt",
+]
+
+test "TestInteraction/async_storage_writes" (io: std::Io) {
+    try run_file("async_storage_writes.txt", io)
+}
+
+test "TestInteraction/async_storage_writes_append_aba_race" (io: std::Io) {
+    try run_file("async_storage_writes_append_aba_race.txt", io)
+}
+
+test "TestInteraction/campaign" (io: std::Io) {
+    try run_file("campaign.txt", io)
+}
+
+test "TestInteraction/campaign_learner_must_vote" (io: std::Io) {
+    try run_file("campaign_learner_must_vote.txt", io)
+}
+
+test "TestInteraction/checkquorum" (io: std::Io) {
+    try run_file("checkquorum.txt", io)
+}
+
+test "TestInteraction/confchange_disable_validation" (io: std::Io) {
+    try run_file("confchange_disable_validation.txt", io)
+}
+
+test "TestInteraction/confchange_v1_add_single" (io: std::Io) {
+    try run_file("confchange_v1_add_single.txt", io)
+}
+
+test "TestInteraction/confchange_v1_remove_leader" (io: std::Io) {
+    try run_file("confchange_v1_remove_leader.txt", io)
+}
+
+test "TestInteraction/confchange_v1_remove_leader_stepdown" (io: std::Io) {
+    try run_file("confchange_v1_remove_leader_stepdown.txt", io)
+}
+
+test "TestInteraction/confchange_v2_add_double_auto" (io: std::Io) {
+    try run_file("confchange_v2_add_double_auto.txt", io)
+}
+
+test "TestInteraction/confchange_v2_add_double_implicit" (io: std::Io) {
+    try run_file("confchange_v2_add_double_implicit.txt", io)
+}
+
+test "TestInteraction/confchange_v2_add_single_auto" (io: std::Io) {
+    try run_file("confchange_v2_add_single_auto.txt", io)
+}
+
+test "TestInteraction/confchange_v2_add_single_explicit" (io: std::Io) {
+    try run_file("confchange_v2_add_single_explicit.txt", io)
+}
+
+test "TestInteraction/confchange_v2_replace_leader" (io: std::Io) {
+    try run_file("confchange_v2_replace_leader.txt", io)
+}
+
+test "TestInteraction/confchange_v2_replace_leader_stepdown" (io: std::Io) {
+    try run_file("confchange_v2_replace_leader_stepdown.txt", io)
+}
+
+test "TestInteraction/forget_leader" (io: std::Io) {
+    try run_file("forget_leader.txt", io)
+}
+
+test "TestInteraction/forget_leader_prevote_checkquorum" (io: std::Io) {
+    try run_file("forget_leader_prevote_checkquorum.txt", io)
+}
+
+test "TestInteraction/forget_leader_read_only_lease_based" (io: std::Io) {
+    try run_file("forget_leader_read_only_lease_based.txt", io)
+}
+
+test "TestInteraction/heartbeat_resp_recovers_from_probing" (io: std::Io) {
+    try run_file("heartbeat_resp_recovers_from_probing.txt", io)
+}
+
+test "TestInteraction/lagging_commit" (io: std::Io) {
+    try run_file("lagging_commit.txt", io)
+}
+
+test "TestInteraction/prevote" (io: std::Io) {
+    try run_file("prevote.txt", io)
+}
+
+test "TestInteraction/prevote_checkquorum" (io: std::Io) {
+    try run_file("prevote_checkquorum.txt", io)
+}
+
+test "TestInteraction/probe_and_replicate" (io: std::Io) {
+    try run_file("probe_and_replicate.txt", io)
+}
+
+test "TestInteraction/replicate_pause" (io: std::Io) {
+    try run_file("replicate_pause.txt", io)
+}
+
+test "TestInteraction/single_node" (io: std::Io) {
+    try run_file("single_node.txt", io)
+}
+
+test "TestInteraction/slow_follower_after_compaction" (io: std::Io) {
+    try run_file("slow_follower_after_compaction.txt", io)
+}
+
+test "TestInteraction/snapshot_succeed_via_app_resp" (io: std::Io) {
+    try run_file("snapshot_succeed_via_app_resp.txt", io)
+}
+
+test "TestInteraction/snapshot_succeed_via_app_resp_behind" (io: std::Io) {
+    try run_file("snapshot_succeed_via_app_resp_behind.txt", io)
+}
+
+test "TestInteraction: a test per testdata file" (io: std::Io) {
+    testing::expect_eq(try datadriven::files("testdata", io), List<String>.from(TESTDATA_FILES))
+}
+
+fn run_file(name: String, io: std::Io) !std::IoError {
+    var env = InteractionEnv.new()
+    try datadriven::run_test("testdata/${name}", mut env, io)
+}

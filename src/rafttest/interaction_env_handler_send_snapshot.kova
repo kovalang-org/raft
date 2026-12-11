@@ -1,0 +1,54 @@
+// Copyright 2023 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft rafttest/interaction_env_handler_send_snapshot.go; modified.
+
+import raft
+import raft::datadriven
+import raft::raftpb
+
+fn (env: mut InteractionEnv)->handle_send_snapshot(d: datadriven::TestData) !EnvError {
+    let idxs: List<usize> = node_idxs(d)
+    if idxs.len() != 2 {
+        panic("${d.pos}: expected 2 node indexes, got ${idxs.len()}")
+    }
+    try env->send_snapshot(idxs[0], idxs[1])
+}
+
+// SendSnapshot sends a snapshot.
+pub fn (env: mut InteractionEnv)->send_snapshot(from_idx: usize, to_idx: usize) !EnvError {
+    let snap: raftpb::Snapshot!raft::StorageError = (
+        env.nodes[from_idx].raw_node
+        ->storage()
+        .snapshot()
+    )
+    if snap.error != null {
+        return EnvError{ text: "${snap.error}" }
+    }
+    let from: u64 = u64(from_idx + 1)
+    let to: u64 = u64(to_idx + 1)
+    let from_status: raft::BasicStatus = env.nodes[from_idx].raw_node.basic_status()
+    let msg = raftpb::Message{
+        type: raftpb::MessageType.MsgSnap,
+        to: to,
+        from: from,
+        term: from_status.hard_state.get_term(),
+        entries: List<raftpb::Entry>.new(),
+        snapshot: own snap,
+        responses: List<raftpb::Message>.new(),
+        ..
+    }
+    env->write_string(raft::describe_message(msg, null))
+    env.messages->push(own msg)
+}

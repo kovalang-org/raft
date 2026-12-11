@@ -1,0 +1,108 @@
+// Copyright 2022 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft rafttest/interaction_env_handler_process_apply_thread.go; modified.
+
+import raft
+import raft::datadriven
+import raft::raftpb
+import std::mem
+
+fn (env: mut InteractionEnv)->handle_process_apply_thread(d: datadriven::TestData) !EnvError {
+    let idxs: List<usize> = node_idxs(d)
+    for idx in idxs {
+        if idxs.len() > 1 {
+            env->write_string("> ${idx + 1} processing apply thread\n")
+            let orig: String = env->begin_indent()
+            let r: !EnvError = env->process_apply_thread(idx)
+            env->end_indent(own orig)
+            if r.error != null {
+                return r.error
+            }
+        } else {
+            try env->process_apply_thread(idx)
+        }
+    }
+}
+
+// ProcessApplyThread runs processes a single message on the "apply" thread of
+// the node with the given index.
+pub fn (env: mut InteractionEnv)->process_apply_thread(idx: usize) !EnvError {
+    if env.nodes[idx].apply_work.len() == 0 {
+        env->write_string("no apply work to perform")
+        return
+    }
+    var m: raftpb::Message = env.nodes[idx].apply_work->remove_at(0)
+
+    let resps: List<raftpb::Message> = mem::replace(mut m.responses, List<raftpb::Message>.new())
+    env->write_string("Processing:\n")
+    env->write_string("${raft::describe_message(m, default_entry_formatter)}\n")
+    try env.nodes[idx]->process_apply(m.entries)
+
+    env->write_string("Responses:\n")
+    for resp in resps {
+        env->write_string("${raft::describe_message(resp, default_entry_formatter)}\n")
+    }
+    env.messages->append(own resps)
+}
+
+fn (n: mut Node)->process_apply(ents: []raftpb::Entry) !EnvError {
+    for ent in ents {
+        var update = List<u8>.new()
+        var cs: ?raftpb::ConfState = null
+        match ent.get_type() {
+            raftpb::EntryType.ConfChange => {
+                let cc: raftpb::ConfChange!raftpb::UnmarshalError = raftpb::ConfChange.unmarshal(
+                    ent.get_data(),
+                )
+                if cc.error != null {
+                    return EnvError{ text: "${cc.error}" }
+                }
+                update->append(cc.get_context())
+                cs = n.raw_node->apply_conf_change(raftpb::ConfChangeI.V1{ cc: cc.clone() })
+            }
+            raftpb::EntryType.ConfChangeV2 => {
+                let cc: raftpb::ConfChangeV2!raftpb::UnmarshalError = raftpb::ConfChangeV2.unmarshal(
+                    ent.get_data(),
+                )
+                if cc.error != null {
+                    return EnvError{ text: "${cc.error}" }
+                }
+                cs = n.raw_node->apply_conf_change(raftpb::ConfChangeI.V2{ cc: cc.clone() })
+                update->append(cc.get_context())
+            }
+            _ => update->append(ent.get_data())
+        }
+
+        // Record the new state by starting with the current state and applying
+        // the command.
+        let history: mut List<raftpb::Snapshot> = mut n.raw_node->storage().history
+        let last_snap: raftpb::Snapshot = history[history.len() - 1]
+        var snap: raftpb::Snapshot = raftpb::ensure_snapshot(null)
+        var data = List<u8>.new()
+        data->append(last_snap.get_data())
+        // NB: this hard-codes an "appender" state machine.
+        data->append(own update)
+        if data.len() > 0 {
+            snap.data = own data
+        }
+        snap.metadata.index = ent.get_index()
+        snap.metadata.term = ent.get_term()
+        if cs == null {
+            cs = last_snap.metadata.conf_state.clone()
+        }
+        snap.metadata.conf_state = own cs
+        history->push(own snap)
+    }
+}

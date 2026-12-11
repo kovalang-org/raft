@@ -1,0 +1,35 @@
+// Copyright 2021 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft rafttest/interaction_env_handler_transfer_leadership.go; modified.
+
+import raft::datadriven
+
+fn (env: mut InteractionEnv)->handle_transfer_leadership(d: datadriven::TestData) {
+    let from: u64 = d.scan_u64("from")
+    let to: u64 = d.scan_u64("to")
+    if from == 0 || from > u64(env.nodes.len()) {
+        panic("${d.pos}: expected valid \"from\" argument")
+    }
+    if to == 0 || to > u64(env.nodes.len()) {
+        panic("${d.pos}: expected valid \"to\" argument")
+    }
+    env->transfer_leadership(from, to)
+}
+
+// Initiate leadership transfer.
+fn (env: mut InteractionEnv)->transfer_leadership(from: u64, to: u64) {
+    let from_idx: usize = usize(from - 1)
+    env.nodes[from_idx].raw_node->transfer_leader(to)
+}
