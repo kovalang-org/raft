@@ -17,7 +17,6 @@
 import std::testing
 import raft::raftpb
 
-// `&pb.Snapshot{Metadata: &pb.SnapshotMetadata{Index: new(index), Term: new(term)}}`.
 fn snap_of(i: u64, term: u64) raftpb::Snapshot {
     return raftpb::Snapshot{
         metadata: raftpb::SnapshotMetadata{
@@ -43,7 +42,6 @@ struct UnstableIndexCase {
 
 test "TestUnstableMaybeFirstIndex" {
     let tests: [4]UnstableIndexCase = [
-        // no snapshot
         UnstableIndexCase{
             entries: from_index(5).terms([1]),
             offset: 5,
@@ -52,7 +50,6 @@ test "TestUnstableMaybeFirstIndex" {
             windex: 0,
         },
         UnstableIndexCase{ entries: no_entries(), offset: 0, snap: null, wok: false, windex: 0 },
-        // has snapshot
         UnstableIndexCase{
             entries: from_index(5).terms([1]),
             offset: 5,
@@ -83,7 +80,6 @@ test "TestUnstableMaybeFirstIndex" {
 
 test "TestMaybeLastIndex" {
     let tests: [4]UnstableIndexCase = [
-        // last in entries
         UnstableIndexCase{
             entries: from_index(5).terms([1]),
             offset: 5,
@@ -98,7 +94,6 @@ test "TestMaybeLastIndex" {
             wok: true,
             windex: 5,
         },
-        // last in snapshot
         UnstableIndexCase{
             entries: no_entries(),
             offset: 5,
@@ -106,7 +101,6 @@ test "TestMaybeLastIndex" {
             wok: true,
             windex: 4,
         },
-        // empty unstable
         UnstableIndexCase{ entries: no_entries(), offset: 0, snap: null, wok: false, windex: 0 },
     ]
     for tt in tests {
@@ -133,7 +127,6 @@ struct UnstableTermCase {
 
 test "TestUnstableMaybeTerm" {
     let tests: [10]UnstableTermCase = [
-        // term from entries
         UnstableTermCase{
             entries: from_index(5).terms([1]),
             offset: 5,
@@ -174,7 +167,6 @@ test "TestUnstableMaybeTerm" {
             wok: false,
             wterm: 0,
         },
-        // term from snapshot
         UnstableTermCase{
             entries: from_index(5).terms([1]),
             offset: 5,
@@ -256,21 +248,18 @@ struct UnstableNextEntriesCase {
 
 test "TestUnstableNextEntries" {
     let tests: [3]UnstableNextEntriesCase = [
-        // nothing in progress
         UnstableNextEntriesCase{
             entries: from_index(5).terms([1, 1]),
             offset: 5,
             offset_in_progress: 5,
             wentries: from_index(5).terms([1, 1]),
         },
-        // partially in progress
         UnstableNextEntriesCase{
             entries: from_index(5).terms([1, 1]),
             offset: 5,
             offset_in_progress: 6,
             wentries: from_index(6).terms([1]),
         },
-        // everything in progress
         UnstableNextEntriesCase{
             entries: from_index(5).terms([1, 1]),
             offset: 5,
@@ -298,15 +287,12 @@ struct UnstableNextSnapshotCase {
 test "TestUnstableNextSnapshot" {
     let s: raftpb::Snapshot = snap_of(4, 1)
     let tests: [3]UnstableNextSnapshotCase = [
-        // snapshot not unstable
         UnstableNextSnapshotCase{ snapshot: null, snapshot_in_progress: false, wsnapshot: null },
-        // snapshot not in progress
         UnstableNextSnapshotCase{
             snapshot: s.clone(),
             snapshot_in_progress: false,
             wsnapshot: s.clone(),
         },
-        // snapshot in progress
         UnstableNextSnapshotCase{
             snapshot: s.clone(),
             snapshot_in_progress: true,
@@ -353,22 +339,21 @@ fn accept_case(
 
 test "TestUnstableAcceptInProgress" {
     let tests: [15]UnstableAcceptCase = [
-        accept_case(no_entries(), null, 5, false, 5, false),  // no entries; snapshot not already in progress
-        accept_case(from_index(5).terms([1]), null, 5, false, 6, false),  // entries not in progress
-        accept_case(from_index(5).terms([1, 1]), null, 5, false, 7, false),  // entries not in progress
-        accept_case(from_index(5).terms([1, 1]), null, 6, false, 7, false),  // in-progress to the first entry
-        accept_case(from_index(5).terms([1, 1]), null, 7, false, 7, false),  // in-progress to the second entry
-        // with snapshot
-        accept_case(no_entries(), snap_of(4, 1), 5, false, 5, true),  // no entries; snapshot not already in progress
-        accept_case(from_index(5).terms([1]), snap_of(4, 1), 5, false, 6, true),  // entries not in progress
-        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 5, false, 7, true),  // entries not in progress
-        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 6, false, 7, true),  // in-progress to the first entry
-        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 7, false, 7, true),  // in-progress to the second entry
-        accept_case(no_entries(), snap_of(4, 1), 5, true, 5, true),  // entries not in progress; snapshot already in progress
-        accept_case(from_index(5).terms([1]), snap_of(4, 1), 5, true, 6, true),  // entries not in progress
-        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 5, true, 7, true),  // entries not in progress
-        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 6, true, 7, true),  // in-progress to the first entry
-        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 7, true, 7, true),  // in-progress to the second entry
+        accept_case(no_entries(), null, 5, false, 5, false),
+        accept_case(from_index(5).terms([1]), null, 5, false, 6, false),
+        accept_case(from_index(5).terms([1, 1]), null, 5, false, 7, false),
+        accept_case(from_index(5).terms([1, 1]), null, 6, false, 7, false),
+        accept_case(from_index(5).terms([1, 1]), null, 7, false, 7, false),
+        accept_case(no_entries(), snap_of(4, 1), 5, false, 5, true),
+        accept_case(from_index(5).terms([1]), snap_of(4, 1), 5, false, 6, true),
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 5, false, 7, true),
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 6, false, 7, true),
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 7, false, 7, true),
+        accept_case(no_entries(), snap_of(4, 1), 5, true, 5, true),
+        accept_case(from_index(5).terms([1]), snap_of(4, 1), 5, true, 6, true),
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 5, true, 7, true),
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 6, true, 7, true),
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 7, true, 7, true),
     ]
     for tt in tests {
         var u = Unstable{
@@ -423,23 +408,18 @@ fn stable_to_case(
 test "TestUnstableStableTo" {
     let tests: [13]UnstableStableToCase = [
         stable_to_case(no_entries(), 0, 0, null, 5, 1, 0, 0, 0),
-        stable_to_case(from_index(5).terms([1]), 5, 6, null, 5, 1, 6, 6, 0),  // stable to the first entry
-        stable_to_case(from_index(5).terms([1, 1]), 5, 6, null, 5, 1, 6, 6, 1),  // stable to the first entry
-        // stable to the first entry and in-progress ahead
+        stable_to_case(from_index(5).terms([1]), 5, 6, null, 5, 1, 6, 6, 0),
+        stable_to_case(from_index(5).terms([1, 1]), 5, 6, null, 5, 1, 6, 6, 1),
         stable_to_case(from_index(5).terms([1, 1]), 5, 7, null, 5, 1, 6, 7, 1),
-        // stable to the first entry and term mismatch
         stable_to_case(from_index(6).terms([2]), 6, 7, null, 6, 1, 6, 7, 1),
-        stable_to_case(from_index(5).terms([1]), 5, 6, null, 4, 1, 5, 6, 1),  // stable to old entry
-        stable_to_case(from_index(5).terms([1]), 5, 6, null, 4, 2, 5, 6, 1),  // stable to old entry
-        // with snapshot
-        stable_to_case(from_index(5).terms([1]), 5, 6, snap_of(4, 1), 5, 1, 6, 6, 0),  // stable to the first entry
-        stable_to_case(from_index(5).terms([1, 1]), 5, 6, snap_of(4, 1), 5, 1, 6, 6, 1),  // stable to the first entry
-        // stable to the first entry and in-progress ahead
+        stable_to_case(from_index(5).terms([1]), 5, 6, null, 4, 1, 5, 6, 1),
+        stable_to_case(from_index(5).terms([1]), 5, 6, null, 4, 2, 5, 6, 1),
+        stable_to_case(from_index(5).terms([1]), 5, 6, snap_of(4, 1), 5, 1, 6, 6, 0),
+        stable_to_case(from_index(5).terms([1, 1]), 5, 6, snap_of(4, 1), 5, 1, 6, 6, 1),
         stable_to_case(from_index(5).terms([1, 1]), 5, 7, snap_of(4, 1), 5, 1, 6, 7, 1),
-        // stable to the first entry and term mismatch
         stable_to_case(from_index(6).terms([2]), 6, 7, snap_of(5, 1), 6, 1, 6, 7, 1),
-        stable_to_case(from_index(5).terms([1]), 5, 6, snap_of(4, 1), 4, 1, 5, 6, 1),  // stable to snapshot
-        stable_to_case(from_index(5).terms([2]), 5, 6, snap_of(4, 2), 4, 1, 5, 6, 1),  // stable to old entry
+        stable_to_case(from_index(5).terms([1]), 5, 6, snap_of(4, 1), 4, 1, 5, 6, 1),
+        stable_to_case(from_index(5).terms([2]), 5, 6, snap_of(4, 2), 4, 1, 5, 6, 1),
     ]
     for tt in tests {
         var u = Unstable{
@@ -489,7 +469,6 @@ fn truncate_case(
 
 test "TestUnstableTruncateAndAppend" {
     let tests: [9]UnstableTruncateCase = [
-        // append to the end
         truncate_case(
             from_index(5).terms([1]),
             5,
@@ -508,7 +487,6 @@ test "TestUnstableTruncateAndAppend" {
             6,
             from_index(5).terms([1, 1, 1]),
         ),
-        // replace the unstable entries
         truncate_case(
             from_index(5).terms([1]),
             5,
@@ -536,7 +514,6 @@ test "TestUnstableTruncateAndAppend" {
             5,
             from_index(5).terms([2, 2]),
         ),
-        // truncate the existing entries and append
         truncate_case(
             from_index(5).terms([1, 1, 1]),
             5,

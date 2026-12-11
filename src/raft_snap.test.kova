@@ -17,8 +17,6 @@
 import std::testing
 import raft::raftpb
 
-// A leader restored from testingSnap (index and term 11, voters 1 and 2), its
-// storage configured with the given peers.
 fn leader_from_testing_snap(peers: []u64) Raft<MemoryStorage> {
     var sm: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -26,14 +24,13 @@ fn leader_from_testing_snap(peers: []u64) Raft<MemoryStorage> {
         1,
         new_test_memory_storage([with_peers(peers)]),
     )
-    sm->restore(snapshot_of(11, 11, [1, 2]))  // magic numbers
+    sm->restore(snapshot_of(11, 11, [1, 2]))
 
     sm->become_candidate()
     sm->become_leader()
     return sm
 }
 
-// A leader whose progress of 2 waits on a snapshot at 11, with Next 1.
 fn leader_sending_snapshot() Raft<MemoryStorage> {
     var sm: Raft<MemoryStorage> = leader_from_testing_snap([1, 2])
     sm.trk.progress->at(2).next = 1
@@ -44,8 +41,6 @@ fn leader_sending_snapshot() Raft<MemoryStorage> {
 test "TestSendingSnapshotSetPendingSnapshot" {
     var sm: Raft<MemoryStorage> = leader_from_testing_snap([1])
 
-    // force set the next of node 2, so that
-    // node 2 needs a snapshot
     sm.trk.progress->at(2).next = sm.raft_log.first_index()
 
     var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgAppResp)
@@ -89,16 +84,10 @@ test "TestSnapshotSucceed" {
 test "TestSnapshotAbort" {
     var sm: Raft<MemoryStorage> = leader_sending_snapshot()
 
-    // A successful msgAppResp that has a higher/equal index than the
-    // pending snapshot should abort the pending snapshot.
     var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgAppResp)
     m.index = 11
     if sm->step(m).error != null {}
     testing::expect_eq(sm.trk.progress.at(2).pending_snapshot, 0)
-    // The follower entered StateReplicate and the leader send an append
-    // and optimistically updated the progress (so we see 13 instead of 12).
-    // There is something to append because the leader appended an empty entry
-    // to the log at index 12 when it assumed leadership.
     testing::expect_eq(sm.trk.progress.at(2).next, 13)
     testing::expect_eq(sm.trk.progress.at(2).inflights.count(), 1)
 }

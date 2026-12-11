@@ -13,17 +13,6 @@
 // limitations under the License.
 //
 // Ported to Kova from etcd-io/raft raft_paper_test.go; modified.
-//
-// This file contains tests which verify that the scenarios described
-// in the raft paper (https://raft.github.io/raft.pdf) are
-// handled by the raft implementation correctly. Each test focuses on
-// several sentences written in the paper. This could help us to prevent
-// most implementation bugs.
-//
-// Each test is composed of three parts: init, test and check.
-// Init part uses simple and understandable way to simulate the init state.
-// Test part uses Step function to generate the scenario. Check part checks
-// outgoing messages and state.
 
 import std::testing
 import raft::raftpb
@@ -40,11 +29,6 @@ test "TestLeaderUpdateTermFromMessage" {
     StateType.Leader.test_update_term_from_message()
 }
 
-// testUpdateTermFromMessage tests that if one server’s current term is
-// smaller than the other’s, then it updates its current term to the larger
-// value. If a candidate or leader discovers that its term is out of date,
-// it immediately reverts to follower state.
-// Reference: section 5.1
 fn (state: StateType).test_update_term_from_message() {
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -71,10 +55,6 @@ fn (state: StateType).test_update_term_from_message() {
     testing::expect_eq(r.state, StateType.Follower)
 }
 
-// TestRejectStaleTermMessage tests that if a server receives a request with
-// a stale term number, it rejects the request.
-// Our implementation ignores the request instead.
-// Reference: section 5.1
 test "TestRejectStaleTermMessage" {
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -91,8 +71,6 @@ test "TestRejectStaleTermMessage" {
     if r->step(m).error != null {}
 }
 
-// TestStartAsFollower tests that when servers start up, they begin as followers.
-// Reference: section 5.2
 test "TestStartAsFollower" {
     let r: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -103,12 +81,7 @@ test "TestStartAsFollower" {
     testing::expect_eq(r.state, StateType.Follower)
 }
 
-// TestLeaderBcastBeat tests that if the leader receives a heartbeat tick,
-// it will send a MsgHeartbeat with m.Index = 0, m.LogTerm=0 and empty entries
-// as heartbeat to all followers.
-// Reference: section 5.2
 test "TestLeaderBcastBeat" {
-    // heartbeat interval
     let hi: i64 = 1
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -146,18 +119,7 @@ test "TestCandidateStartNewElection" {
     StateType.Candidate.test_nonleader_start_election()
 }
 
-// testNonleaderStartElection tests that if a follower receives no communication
-// over election timeout, it begins an election to choose a new leader. It
-// increments its current term and transitions to candidate state. It then
-// votes for itself and issues RequestVote RPCs in parallel to each of the
-// other servers in the cluster.
-// Reference: section 5.2
-// Also if a candidate fails to obtain a majority, it will time out and
-// start a new election by incrementing its term and initiating another
-// round of RequestVote RPCs.
-// Reference: section 5.2
 fn (state: StateType).test_nonleader_start_election() {
-    // election timeout
     let et: i64 = 10
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -193,8 +155,6 @@ fn (state: StateType).test_nonleader_start_election() {
     testing::expect_eq(msgs, want)
 }
 
-// A vote response in TestLeaderElectionInOneRoundRPC (Go: an entry of its
-// map[uint64]bool, whose order doesn't matter).
 struct Vote {
     id: u64,
     granted: bool,
@@ -210,17 +170,10 @@ fn one_round_case(size: usize, votes: []Vote, state: StateType) ElectionInOneRou
     return ElectionInOneRoundCase{ size: size, votes: votes.clone(), state: state }
 }
 
-// TestLeaderElectionInOneRoundRPC tests all cases that may happen in
-// leader election during one round of RequestVote RPC:
-// a) it wins the election
-// b) it loses the election
-// c) it is unclear about the result
-// Reference: section 5.2
 test "TestLeaderElectionInOneRoundRPC" {
     let yes = true
     let no = false
     let tests: [13]ElectionInOneRoundCase = [
-        // win the election when receiving votes from a majority of the servers
         one_round_case(1, [], StateType.Leader),
         one_round_case(
             3,
@@ -248,7 +201,6 @@ test "TestLeaderElectionInOneRoundRPC" {
             [Vote{ id: 2, granted: yes }, Vote{ id: 3, granted: yes }],
             StateType.Leader,
         ),
-        // return to follower state if it receives vote denial from a majority
         one_round_case(
             3,
             [Vote{ id: 2, granted: no }, Vote{ id: 3, granted: no }],
@@ -274,7 +226,6 @@ test "TestLeaderElectionInOneRoundRPC" {
             ],
             StateType.Follower,
         ),
-        // stay in candidate if it does not obtain the majority
         one_round_case(3, [], StateType.Candidate),
         one_round_case(5, [Vote{ id: 2, granted: yes }], StateType.Candidate),
         one_round_case(
@@ -313,9 +264,6 @@ struct FollowerVoteCase {
     wreject: bool,
 }
 
-// TestFollowerVote tests that each follower will vote for at most one
-// candidate in a given term, on a first-come-first-served basis.
-// Reference: section 5.2
 test "TestFollowerVote" {
     let tests: [6]FollowerVoteCase = [
         FollowerVoteCase{ vote: NONE, nvote: 2, wreject: false },
@@ -349,11 +297,6 @@ test "TestFollowerVote" {
     }
 }
 
-// TestCandidateFallback tests that while waiting for votes,
-// if a candidate receives an AppendEntries RPC from another server claiming
-// to be leader whose term is at least as large as the candidate's current term,
-// it recognizes the leader as legitimate and returns to follower state.
-// Reference: section 5.2
 test "TestCandidateFallback" {
     for i, term in [_]u64([1, 2]) {
         var tt: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgApp)
@@ -385,9 +328,6 @@ test "TestCandidateElectionTimeoutRandomized" {
     StateType.Candidate.test_nonleader_election_timeout_randomized()
 }
 
-// testNonleaderElectionTimeoutRandomized tests that election timeout for
-// follower or candidate is randomized.
-// Reference: section 5.2
 fn (state: StateType).test_nonleader_election_timeout_randomized() {
     let et: i64 = 10
     var cfg: Config<MemoryStorage> = new_test_config(
@@ -429,10 +369,6 @@ test "TestCandidatesElectionTimeoutNonconflict" {
     StateType.Candidate.test_nonleaders_election_timeout_nonconflict()
 }
 
-// testNonleadersElectionTimeoutNonconflict tests that in most cases only a
-// single server(follower or candidate) will time out, which reduces the
-// likelihood of split vote in the new election.
-// Reference: section 5.2
 fn (state: StateType).test_nonleaders_election_timeout_nonconflict() {
     let et: i64 = 10
     let size: usize = 5
@@ -467,7 +403,6 @@ fn (state: StateType).test_nonleaders_election_timeout_nonconflict() {
                 }
             }
         }
-        // several rafts time out at the same tick
         if timeout_num > 1 {
             conflicts += 1
         }
@@ -479,14 +414,6 @@ fn (state: StateType).test_nonleaders_election_timeout_nonconflict() {
     }
 }
 
-// TestLeaderStartReplication tests that when receiving client proposals,
-// the leader appends the proposal to its log as a new entry, then issues
-// AppendEntries RPCs in parallel to each of the other servers to replicate
-// the entry. Also, when sending an AppendEntries RPC, the leader includes
-// the index and term of the entry in its log that immediately precedes
-// the new entries.
-// Also, it writes the new entry into stable storage.
-// Reference: section 5.3
 test "TestLeaderStartReplication" {
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -522,13 +449,6 @@ test "TestLeaderStartReplication" {
     testing::expect_eq(r.raft_log.next_unstable_ents().clone(), wents)
 }
 
-// TestLeaderCommitEntry tests that when the entry has been safely replicated,
-// the leader gives out the applied entries, which can be applied to its state
-// machine.
-// Also, the leader keeps track of the highest index it knows to be committed,
-// and it includes that index in future AppendEntries RPCs so that the other
-// servers eventually find out.
-// Reference: section 5.3
 test "TestLeaderCommitEntry" {
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -572,9 +492,6 @@ fn acknowledge_case(size: usize, acceptors: []u64, wack: bool) AcknowledgeCommit
     return AcknowledgeCommitCase{ size: size, non_leader_acceptors: acceptors.clone(), wack: wack }
 }
 
-// TestLeaderAcknowledgeCommit tests that a log entry is committed once the
-// leader that created the entry has replicated it on a majority of the servers.
-// Reference: section 5.3
 test "TestLeaderAcknowledgeCommit" {
     let tests: [9]AcknowledgeCommitCase = [
         acknowledge_case(1, [], true),
@@ -600,7 +517,6 @@ test "TestLeaderAcknowledgeCommit" {
         let li: u64 = r.raft_log.last_index()
         if r->step(new_prop(1, 1, "some data")).error != null {}
         r->advance_messages_after_append()
-        // Go ranges over r.msgs as it was before the loop's Steps.
         let msgs: List<raftpb::Message> = r.msgs.clone()
         for m in msgs {
             if tt.non_leader_acceptors.contains(m.get_to()) {
@@ -614,11 +530,6 @@ test "TestLeaderAcknowledgeCommit" {
     }
 }
 
-// TestLeaderCommitPrecedingEntries tests that when leader commits a log entry,
-// it also commits all preceding entries in the leader’s log, including
-// entries created by previous leaders.
-// Also, it applies the entry to its local state machine (in log order).
-// Reference: section 5.3
 test "TestLeaderCommitPrecedingEntries" {
     let tests: [4]List<raftpb::Entry> = [
         List<raftpb::Entry>.new(),
@@ -655,14 +566,10 @@ struct FollowerCommitCase {
     commit: u64,
 }
 
-// `&pb.Entry{Term: term, Index: index, Data: []byte(data)}`.
 fn data_entry_at(term: u64, index: u64, data: String) raftpb::Entry {
     return raftpb::Entry{ term: term, index: index, data: List<u8>.from(data), .. }
 }
 
-// TestFollowerCommitEntry tests that once a follower learns that a log entry
-// is committed, it applies the entry to its local state machine (in log order).
-// Reference: section 5.3
 test "TestFollowerCommitEntry" {
     let tests: [4]FollowerCommitCase = [
         FollowerCommitCase{
@@ -723,15 +630,9 @@ struct FollowerCheckMsgAppCase {
     wlogterm: u64,
 }
 
-// TestFollowerCheckMsgApp tests that if the follower does not find an
-// entry in its log with the same index and term as the one in AppendEntries RPC,
-// then it refuses the new entries. Otherwise it replies that it accepts the
-// append entries.
-// Reference: section 5.3
 test "TestFollowerCheckMsgApp" {
     let ents: List<raftpb::Entry> = from_index(1).terms([1, 2])
     let tests: [5]FollowerCheckMsgAppCase = [
-        // match with committed entries
         FollowerCheckMsgAppCase{
             term: 0,
             index: 0,
@@ -748,7 +649,6 @@ test "TestFollowerCheckMsgApp" {
             wreject_hint: 0,
             wlogterm: 0,
         },
-        // match with uncommitted entries
         FollowerCheckMsgAppCase{
             term: ents[1].get_term(),
             index: ents[1].get_index(),
@@ -757,7 +657,6 @@ test "TestFollowerCheckMsgApp" {
             wreject_hint: 0,
             wlogterm: 0,
         },
-        // unmatch with existing entry
         FollowerCheckMsgAppCase{
             term: ents[0].get_term(),
             index: ents[1].get_index(),
@@ -766,7 +665,6 @@ test "TestFollowerCheckMsgApp" {
             wreject_hint: 1,
             wlogterm: 1,
         },
-        // unexisting entry
         FollowerCheckMsgAppCase{
             term: ents[1].get_term() + 1,
             index: ents[1].get_index() + 1,
@@ -812,11 +710,6 @@ struct FollowerAppendEntriesCase {
     wunstable: List<raftpb::Entry>,
 }
 
-// TestFollowerAppendEntries tests that when AppendEntries RPC is valid,
-// the follower will delete the existing conflict entry and all that follow it,
-// and append any new entries not already in the log.
-// Also, it writes the new entry into stable storage.
-// Reference: section 5.3
 test "TestFollowerAppendEntries" {
     let tests: [4]FollowerAppendEntriesCase = [
         FollowerAppendEntriesCase{
@@ -871,9 +764,6 @@ test "TestFollowerAppendEntries" {
     }
 }
 
-// TestLeaderSyncFollowerLog tests that the leader could bring a follower's log
-// into consistency with its own.
-// Reference: section 5.3, figure 7
 test "TestLeaderSyncFollowerLog" {
     let ents: List<raftpb::Entry> = from_index(0).terms([0, 1, 1, 1, 4, 4, 5, 5, 6, 6, 6])
     let term: u64 = 8
@@ -895,17 +785,12 @@ test "TestLeaderSyncFollowerLog" {
         if follower_storage->append(tt).error != null {}
         var follower: Raft<MemoryStorage> = new_test_raft(2, 10, 1, own follower_storage)
         follower->load_state(raftpb::HardState{ term: term - 1, .. })
-        // It is necessary to have a three-node cluster.
-        // The second may have more up-to-date log than the first one, so the
-        // first node needs the vote from the third node to become the leader.
         var peers = List<?StateMachine>.new()
         peers->push(StateMachine.Node{ r: own lead })
         peers->push(StateMachine.Node{ r: own follower })
         peers->push(StateMachine.BlackHole)
         var n: Network = new_network(own peers)
         n->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
-        // The election occurs in the term after the one we loaded with
-        // lead.loadState above.
         var resp: raftpb::Message = new_message(3, 1, raftpb::MessageType.MsgVoteResp)
         resp.term = term + 1
         n->send([resp])
@@ -926,9 +811,6 @@ struct VoteRequestCase {
     wterm: u64,
 }
 
-// TestVoteRequest tests that the vote request includes information about the candidate’s log
-// and are sent to all of the other nodes.
-// Reference: section 5.4.1
 test "TestVoteRequest" {
     let tests: [2]VoteRequestCase = [
         VoteRequestCase{ ents: from_index(1).terms([1]), wterm: 2 },
@@ -981,20 +863,14 @@ fn voter_case(ents: own List<raftpb::Entry>, logterm: u64, index: u64, wreject: 
     return VoterCase{ ents: own ents, logterm: logterm, index: index, wreject: wreject }
 }
 
-// TestVoter tests the voter denies its vote if its own log is more up-to-date
-// than that of the candidate.
-// Reference: section 5.4.1
 test "TestVoter" {
     let tests: [10]VoterCase = [
-        // same logterm
         voter_case(from_index(1).terms([1]), 1, 1, false),
         voter_case(from_index(1).terms([1]), 1, 2, false),
         voter_case(from_index(1).terms([1, 1]), 1, 1, true),
-        // candidate higher logterm
         voter_case(from_index(1).terms([1]), 2, 1, false),
         voter_case(from_index(1).terms([1]), 2, 2, false),
         voter_case(from_index(1).terms([1, 1]), 2, 1, false),
-        // voter higher logterm
         voter_case(from_index(1).terms([2]), 1, 1, true),
         voter_case(from_index(1).terms([2]), 1, 2, true),
         voter_case(from_index(1).terms([2, 2]), 1, 1, true),
@@ -1027,16 +903,11 @@ struct CurrentTermCommitCase {
     wcommit: u64,
 }
 
-// TestLeaderOnlyCommitsLogFromCurrentTerm tests that only log entries from the leader’s
-// current term are committed by counting replicas.
-// Reference: section 5.4.2
 test "TestLeaderOnlyCommitsLogFromCurrentTerm" {
     let ents: List<raftpb::Entry> = from_index(1).terms([1, 2])
     let tests: [3]CurrentTermCommitCase = [
-        // do not commit log entries in previous terms
         CurrentTermCommitCase{ index: 1, wcommit: 0 },
         CurrentTermCommitCase{ index: 2, wcommit: 0 },
-        // commit log in current term
         CurrentTermCommitCase{ index: 3, wcommit: 3 },
     ]
     for i, tt in tests {
@@ -1044,11 +915,9 @@ test "TestLeaderOnlyCommitsLogFromCurrentTerm" {
         if storage->append(ents).error != null {}
         var r: Raft<MemoryStorage> = new_test_raft(1, 10, 1, own storage)
         r->load_state(raftpb::HardState{ term: 2, .. })
-        // become leader at term 3
         r->become_candidate()
         r->become_leader()
         r->read_messages()
-        // propose a entry to current term
         var prop: raftpb::Message = new_message(1, 1, raftpb::MessageType.MsgProp)
         prop.entries->push(raftpb::Entry{ .. })
         if r->step(prop).error != null {}
@@ -1064,7 +933,6 @@ test "TestLeaderOnlyCommitsLogFromCurrentTerm" {
     }
 }
 
-// messageSlice's order: by To, then Type, then From.
 fn message_less(a: raftpb::Message, b: raftpb::Message) bool {
     if a.get_to() != b.get_to() {
         return a.get_to() < b.get_to()
@@ -1077,15 +945,11 @@ fn message_less(a: raftpb::Message, b: raftpb::Message) bool {
     return a.get_from() < b.get_from()
 }
 
-// commitNoopEntry commits the leader's empty entry: it acks the appends,
-// then stores and applies the log. The storage is the node's own (Go passes
-// it beside the node, which shares it).
 fn commit_noop_entry(r: mut Raft<MemoryStorage>) {
     if r.state != StateType.Leader {
         panic("it should only be used when it is the leader")
     }
     r->bcast_append()
-    // simulate the response of MsgApp
     let msgs: List<raftpb::Message> = r->read_messages()
     for m in msgs {
         if (
@@ -1097,13 +961,12 @@ fn commit_noop_entry(r: mut Raft<MemoryStorage>) {
         }
         if r->step(accept_and_reply(m)).error != null {}
     }
-    // ignore further messages to refresh followers' commit index
     r->read_messages()
     let unstable: List<raftpb::Entry> = r.raft_log.next_unstable_ents().clone()
     if r.raft_log.storage->append(unstable).error != null {
         panic("append to storage failed")
     }
-    r.raft_log->applied_to(r.raft_log.committed, 0)  // size
+    r.raft_log->applied_to(r.raft_log.committed, 0)
     r.raft_log->stable_to(r.raft_log.last_entry_id(), mut r.logger)
 }
 

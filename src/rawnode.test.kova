@@ -19,7 +19,6 @@ import raft::quorum
 import raft::raftpb
 import raft::tracker
 
-// newTestRawNode (raft_test.go).
 fn new_test_raw_node(
     id: u64,
     election: i64,
@@ -29,14 +28,12 @@ fn new_test_raw_node(
     return RawNode<MemoryStorage>.new(new_test_config(id, election, heartbeat, own storage))
 }
 
-// `s.Append(rd.Entries)` on the node's own storage.
 fn append_to_storage(rn: mut RawNode<MemoryStorage>, ents: []raftpb::Entry) {
     if rn->storage()->append(ents).error != null {
         panic("append to storage failed")
     }
 }
 
-// `&pb.ConfState{…}` after pb.EnsureConfState: AutoLeave set.
 fn conf_state(
     voters: []u64,
     voters_outgoing: []u64,
@@ -66,7 +63,6 @@ fn cc_v2(
     }
 }
 
-// TestRawNodeStep ensures that RawNode.Step ignore local message.
 test "TestRawNodeStep" {
     for i in 0..<100 {
         let msgt: ?raftpb::MessageType = raftpb::MessageType.from_number(i32(i))
@@ -87,8 +83,6 @@ test "TestRawNodeStep" {
         if s->apply_snapshot(snap).error != null {
             panic("#${i}: apply snapshot failed")
         }
-        // Append an empty entry to make sure the non-local messages (like
-        // vote requests) are ignored and don't trigger assertions.
         var raw_node: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
         let err: !StepError = raw_node->step(
             raftpb::Message{
@@ -98,7 +92,6 @@ test "TestRawNodeStep" {
                 ..
             },
         )
-        // LocalMsg should be ignored.
         if is_local_msg(msgt) {
             testing::expect_eq(err.error, StepError.StepLocalMsg)
         }
@@ -111,53 +104,40 @@ struct ProposeAndConfChangeCase {
     exp2: ?raftpb::ConfState,
 }
 
-// TestRawNodeProposeAndConfChange tests the configuration change mechanism. Each
-// test case sends a configuration change which is either simple or joint, verifies
-// that it applies and that the resulting ConfState matches expectations, and for
-// joint configurations makes sure that they are exited successfully.
 test "TestRawNodeProposeAndConfChange" {
     let add = raftpb::ConfChangeType.AddNode
     let add_learner = raftpb::ConfChangeType.AddLearnerNode
     let test_cases: [_]ProposeAndConfChangeCase = [
-        // V1 config change.
         ProposeAndConfChangeCase{
             cc: raftpb::ConfChangeI.V1{ cc: raftpb::ConfChange{ type: add, node_id: 2, .. } },
             exp: conf_state([1, 2], [], [], [], false),
             exp2: null,
         },
-        // Proposing the same as a V2 change works just the same, without entering
-        // a joint config.
         ProposeAndConfChangeCase{
             cc: cc_v2([single(add, 2)], null),
             exp: conf_state([1, 2], [], [], [], false),
             exp2: null,
         },
-        // Ditto if we add it as a learner instead.
         ProposeAndConfChangeCase{
             cc: cc_v2([single(add_learner, 2)], null),
             exp: conf_state([1], [], [2], [], false),
             exp2: null,
         },
-        // We can ask explicitly for joint consensus if we want it.
         ProposeAndConfChangeCase{
             cc: cc_v2([single(add_learner, 2)], raftpb::ConfChangeTransition.JointExplicit),
             exp: conf_state([1], [1], [2], [], false),
             exp2: conf_state([1], [], [2], [], false),
         },
-        // Ditto, but with implicit transition (the harness checks this).
         ProposeAndConfChangeCase{
             cc: cc_v2([single(add_learner, 2)], raftpb::ConfChangeTransition.JointImplicit),
             exp: conf_state([1], [1], [2], [], true),
             exp2: conf_state([1], [], [2], [], false),
         },
-        // Add a new node and demote n1. This exercises the interesting case in
-        // which we really need joint config changes and also need LearnersNext.
         ProposeAndConfChangeCase{
             cc: cc_v2([single(add, 2), single(add_learner, 1), single(add_learner, 3)], null),
             exp: conf_state([2], [1], [3], [1], true),
             exp2: conf_state([2], [], [1, 3], [], false),
         },
-        // Ditto explicit.
         ProposeAndConfChangeCase{
             cc: cc_v2(
                 [single(add, 2), single(add_learner, 1), single(add_learner, 3)],
@@ -166,7 +146,6 @@ test "TestRawNodeProposeAndConfChange" {
             exp: conf_state([2], [1], [3], [1], false),
             exp2: conf_state([2], [], [1, 3], [], false),
         },
-        // Ditto implicit.
         ProposeAndConfChangeCase{
             cc: cc_v2(
                 [single(add, 2), single(add_learner, 1), single(add_learner, 3)],
@@ -184,8 +163,6 @@ test "TestRawNodeProposeAndConfChange" {
         if raw_node->campaign().error != null {}
         var proposed = false
         var ccdata = List<u8>.new()
-        // Propose the ConfChange, wait until it applies, save the resulting
-        // ConfState.
         var cs: ?raftpb::ConfState = null
         for cs == null {
             let rd: Ready = raw_node->ready()
@@ -197,7 +174,6 @@ test "TestRawNodeProposeAndConfChange" {
                 }
             }
             raw_node->advance()
-            // Once we are the leader, propose a command and a ConfChange.
             let ss: ?SoftState = rd.soft_state
             if !proposed && ss != null && ss.lead == raw_node.raft.id {
                 testing::expect_eq(raw_node->propose("somedata").error, null)
@@ -220,10 +196,6 @@ test "TestRawNodeProposeAndConfChange" {
             }
         }
 
-        // Check that the last index is exactly the conf change we put in,
-        // down to the bits. Note that this comes from the Storage, which
-        // will not reflect any unstable entries that we'll only be presented
-        // with in the next Ready.
         let last_index: u64 = try raw_node->storage().last_index()
 
         let entries: List<raftpb::Entry> = try (
@@ -248,22 +220,12 @@ test "TestRawNodeProposeAndConfChange" {
         let maybe_plus_one: u64
         let auto_leave: ?bool = tc.cc.as_v2().enter_joint()
         if auto_leave != null && auto_leave {
-            // If this is an auto-leaving joint conf change, it will have
-            // appended the entry that auto-leaves, so add one to the last
-            // index that forms the basis of our expectations on
-            // pendingConfIndex. (Recall that lastIndex was taken from stable
-            // storage, but this auto-leaving entry isn't on stable storage
-            // yet).
             maybe_plus_one = 1
         } else {
             maybe_plus_one = 0
         }
         testing::expect_eq(raw_node.raft.pending_conf_index, last_index + maybe_plus_one)
 
-        // Move the RawNode along. If the ConfChange was simple, nothing else
-        // should happen. Otherwise, we're in a joint state, which is either
-        // left automatically or not. If not, we add the proposal that leaves
-        // it manually.
         var rd: Ready = raw_node->ready()
         let context: ?List<u8>
         if !tc.exp.get_auto_leave() {
@@ -287,7 +249,6 @@ test "TestRawNodeProposeAndConfChange" {
             context = null
         }
 
-        // Check that the right ConfChange comes out.
         testing::expect_eq(rd.entries.len(), 1)
         testing::expect_eq(rd.entries[0].get_type(), raftpb::EntryType.ConfChangeV2)
         let cc: raftpb::ConfChangeV2 = try raftpb::ConfChangeV2.unmarshal(rd.entries[0].get_data())
@@ -300,8 +261,6 @@ test "TestRawNodeProposeAndConfChange" {
             },
         )
 
-        // Lie and pretend the ConfChange applied. It won't do so because now
-        // we require the joint quorum and we're only running one node.
         if tc.exp2 == null {
             panic("joint config without exp2")
         }
@@ -312,8 +271,6 @@ test "TestRawNodeProposeAndConfChange" {
     }
 }
 
-// TestRawNodeJointAutoLeave tests the configuration change auto leave even leader
-// lost leadership.
 test "TestRawNodeJointAutoLeave" {
     let test_cc = raftpb::ConfChangeV2{
         transition: raftpb::ConfChangeTransition.JointImplicit,
@@ -331,8 +288,6 @@ test "TestRawNodeJointAutoLeave" {
     if raw_node->campaign().error != null {}
     var proposed = false
     var ccdata = List<u8>.new()
-    // Propose the ConfChange, wait until it applies, save the resulting
-    // ConfState.
     var cs: ?raftpb::ConfState = null
     for cs == null {
         let rd: Ready = raw_node->ready()
@@ -340,7 +295,6 @@ test "TestRawNodeJointAutoLeave" {
         for ent in rd.committed_entries {
             if ent.get_type() == raftpb::EntryType.ConfChangeV2 {
                 let cc: raftpb::ConfChangeV2 = try raftpb::ConfChangeV2.unmarshal(ent.get_data())
-                // Force it step down.
                 let m = raftpb::Message{
                     type: raftpb::MessageType.MsgHeartbeatResp,
                     from: 1,
@@ -354,7 +308,6 @@ test "TestRawNodeJointAutoLeave" {
             }
         }
         raw_node->advance()
-        // Once we are the leader, propose a command and a ConfChange.
         let ss: ?SoftState = rd.soft_state
         if !proposed && ss != null && ss.lead == raw_node.raft.id {
             testing::expect_eq(raw_node->propose("somedata").error, null)
@@ -364,10 +317,6 @@ test "TestRawNodeJointAutoLeave" {
         }
     }
 
-    // Check that the last index is exactly the conf change we put in,
-    // down to the bits. Note that this comes from the Storage, which
-    // will not reflect any unstable entries that we'll only be presented
-    // with in the next Ready.
     let last_index: u64 = try raw_node->storage().last_index()
 
     let entries: List<raftpb::Entry> = try (
@@ -384,12 +333,9 @@ test "TestRawNodeJointAutoLeave" {
 
     testing::expect_eq(raw_node.raft.pending_conf_index, 0)
 
-    // Move the RawNode along. It should not leave joint because it's follower.
     var rd: Ready = raw_node.ready_without_accept()
-    // Check that the right ConfChange comes out.
     testing::expect_eq(rd.entries.len(), 0)
 
-    // Make it leader again. It should leave joint automatically after moving apply index.
     if raw_node->campaign().error != null {}
     for _ in 0..<3 {
         rd = raw_node->ready()
@@ -398,19 +344,14 @@ test "TestRawNodeJointAutoLeave" {
     }
     rd = raw_node->ready()
     append_to_storage(mut raw_node, rd.entries)
-    // Check that the right ConfChange comes out.
     testing::expect_eq(rd.entries.len(), 1)
     testing::expect_eq(rd.entries[0].get_type(), raftpb::EntryType.ConfChangeV2)
     let cc: raftpb::ConfChangeV2 = try raftpb::ConfChangeV2.unmarshal(rd.entries[0].get_data())
     testing::expect_eq(cc, raftpb::ConfChangeV2.new())
-    // Lie and pretend the ConfChange applied. It won't do so because now
-    // we require the joint quorum and we're only running one node.
     cs = raw_node->apply_conf_change(raftpb::ConfChangeI.V2{ cc: cc })
     testing::expect_eq(cs, exp2_cs)
 }
 
-// TestRawNodeProposeAddDuplicateNode ensures that two proposes to add the same node should
-// not affect the later propose to add new node.
 test "TestRawNodeProposeAddDuplicateNode" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
     var raw_node: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
@@ -435,17 +376,14 @@ test "TestRawNodeProposeAddDuplicateNode" {
     let ccdata1: List<u8> = cc1.marshal()
     try propose_conf_change_and_apply(mut raw_node, cc1)
 
-    // try to add the same node again
     try propose_conf_change_and_apply(mut raw_node, cc1)
 
-    // the new node join should be ok
     let cc2 = raftpb::ConfChange{ type: raftpb::ConfChangeType.AddNode, node_id: 2, .. }
     let ccdata2: List<u8> = cc2.marshal()
     try propose_conf_change_and_apply(mut raw_node, cc2)
 
     let last_index: u64 = try raw_node->storage().last_index()
 
-    // the last three entries should be: ConfChange cc1, cc1, cc2
     let entries: List<raftpb::Entry> = try (
         raw_node
         ->storage()
@@ -456,7 +394,6 @@ test "TestRawNodeProposeAddDuplicateNode" {
     testing::expect_eq(entries[2].get_data().clone(), ccdata2)
 }
 
-// TestRawNodeProposeAddDuplicateNode's proposeConfChangeAndApply closure.
 fn propose_conf_change_and_apply(
     raw_node: mut RawNode<MemoryStorage>,
     cc: raftpb::ConfChange,
@@ -473,14 +410,10 @@ fn propose_conf_change_and_apply(
     raw_node->advance()
 }
 
-// Go's appendStep, which records each message raft steps: the stepped message
-// pushed onto the node's own outbox (a stored function captures nothing).
 fn append_step(r: mut Raft<MemoryStorage>, m: raftpb::Message) !StepError {
     r.msgs->push(m.clone())
 }
 
-// TestRawNodeReadIndex ensures that Rawnode.ReadIndex sends the MsgReadIndex message
-// to the underlying raft. It also ensures that ReadState can be read out.
 test "TestRawNodeReadIndex" {
     let wrs = List<ReadState>.from([ReadState{ index: 1, request_ctx: List<u8>.from("somedata") }])
 
@@ -488,13 +421,11 @@ test "TestRawNodeReadIndex" {
     var raw_node: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
 
     raw_node.raft.read_states = wrs.clone()
-    // ensure the ReadStates can be read out
     testing::expect(raw_node.has_ready())
     var rd: Ready = raw_node->ready()
     testing::expect_eq(rd.read_states, wrs)
     append_to_storage(mut raw_node, rd.entries)
     raw_node->advance()
-    // ensure raft.readStates is reset after advance
     testing::expect_eq(raw_node.raft.read_states.len(), 0)
 
     let wrequest_ctx = "somedata2"
@@ -507,49 +438,32 @@ test "TestRawNodeReadIndex" {
         if ss != null && ss.lead == raw_node.raft.id {
             raw_node->advance()
 
-            // Once we are the leader, issue a ReadIndex request
             raw_node.raft.step_fn = append_step
             raw_node->read_index(wrequest_ctx)
             break
         }
         raw_node->advance()
     }
-    // ensure that MsgReadIndex message is sent to the underlying raft
     let msgs: []raftpb::Message = raw_node.raft.msgs
     testing::expect_eq(msgs.len(), 1)
     testing::expect_eq(msgs[0].get_type(), raftpb::MessageType.MsgReadIndex)
     testing::expect_eq(msgs[0].entries[0].get_data().clone(), List<u8>.from(wrequest_ctx))
 }
 
-// TestRawNodeStart ensures that a node can be started correctly. Note that RawNode
-// requires the application to bootstrap the state, i.e. it does not accept peers
-// and will not create faux configuration change entries.
 test "TestRawNodeStart" {
     let entries = List<raftpb::Entry>.from([
-        raftpb::Entry{ term: 1, index: 2, data: null, .. },  // empty entry
-        raftpb::Entry{ term: 1, index: 3, data: List<u8>.from("foo"), .. },  // non-empty entry
+        raftpb::Entry{ term: 1, index: 2, data: null, .. },
+        raftpb::Entry{ term: 1, index: 3, data: List<u8>.from("foo"), .. },
     ])
     var want = Ready.new()
     want.soft_state = SoftState{ lead: 1, raft_state: StateType.Leader }
     want.hard_state = raftpb::HardState{ term: 1, vote: 1, commit: 3 }
-    // Entries: emitted & checked in intermediate Ready cycle
     want.committed_entries = entries.clone()
-    want.must_sync = false  // since we're only applying, not appending
+    want.must_sync = false
 
     var storage = MemoryStorage.new()
     storage.ents[0].index = 1
 
-    // TODO(tbg): this is a first prototype of what bootstrapping could look
-    // like (without the annoying faux ConfChanges). We want to persist a
-    // ConfState at some index and make sure that this index can't be reached
-    // from log position 1, so that followers are forced to pick up the
-    // ConfState in order to move away from log position 1 (unless they got
-    // bootstrapped in the same way already). Failing to do so would mean that
-    // followers diverge from the bootstrapped nodes and don't learn about the
-    // initial config.
-    //
-    // NB: this is exactly what CockroachDB does. The Raft log really begins at
-    // index 10, so empty followers (at index 1) always need a snapshot first.
     try storage->bootstrap_storage(conf_state([1], [], [], [], false))
 
     var raw_node: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own storage)
@@ -580,20 +494,15 @@ test "TestRawNodeStart" {
     testing::expect(!raw_node.has_ready())
 }
 
-// TestRawNodeStart's bootstrap closure (over an appenderStorage interface,
-// here the MemoryStorage itself).
 fn (storage: mut MemoryStorage)->bootstrap_storage(cs: own raftpb::ConfState) !StorageError {
-    testing::expect(cs.voters.len() > 0)  // no voters specified
+    testing::expect(cs.voters.len() > 0)
     let fi: u64 = try storage.first_index()
-    testing::expect(fi >= 2)  // FirstIndex >= 2 is prerequisite for bootstrap
+    testing::expect(fi >= 2)
 
-    // TODO(tbg): match exact error
-    // should not have been able to load first index
     testing::expect(storage.entries(fi, fi, u64.MAX).error != null)
 
     let li: u64 = try storage.last_index()
 
-    // should not have been able to load last index
     testing::expect(storage.entries(li, li, u64.MAX).error != null)
 
     let st: InitialState = try storage.initial_state()
@@ -615,7 +524,6 @@ test "TestRawNodeRestart" {
     let st = raftpb::HardState{ term: 1, commit: 1, .. }
 
     var want = Ready.new()
-    // commit up to commit index in st
     want.committed_entries = entries[0..<usize(st.get_commit())].clone()
 
     var storage: MemoryStorage = new_test_memory_storage([with_peers([1])])
@@ -639,7 +547,6 @@ test "TestRawNodeRestartFromSnapshot" {
     let st = raftpb::HardState{ term: 1, commit: 3, .. }
 
     var want = Ready.new()
-    // commit up to commit index in st
     want.committed_entries = List<raftpb::Entry>.from(entries.clone())
 
     var s = MemoryStorage.new()
@@ -656,7 +563,6 @@ test "TestRawNodeRestartFromSnapshot" {
 test "TestRawNodeStatus" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
-    // Go: a nil Progress map.
     testing::expect_eq(rn.status().progress.len(), 0)
     testing::expect_eq(rn->campaign().error, null)
 
@@ -673,15 +579,6 @@ test "TestRawNodeStatus" {
     testing::expect_eq(status.config, exp_cfg)
 }
 
-// TestRawNodeCommitPaginationAfterRestart is the RawNode version of
-// TestNodeCommitPaginationAfterRestart. The bug in question was:
-//   - the node persists the HardState, but crashes before applying the entries
-//   - upon restart, the storage returns the same entries, but `slice` takes a
-//     different code path and removes the last entry.
-//   - Raft does not emit a HardState, but when the app calls Advance(), it bumps
-//     its internal applied index cursor to 10 (when it should be 9)
-//   - the next Ready asks the app to apply index 11 (omitting index 10), losing a
-//     write.
 test "TestRawNodeCommitPaginationAfterRestart" {
     var cfg: Config<IgnoreSizeHintMemStorage> = commit_pagination_after_restart_config()
     cfg.storage.ms.ents->push(
@@ -712,7 +609,7 @@ test "TestRawNodeCommitPaginationAfterRestart" {
         let m = raftpb::Message{
             type: raftpb::MessageType.MsgHeartbeat,
             to: 1,
-            from: 2,  // illegal, but we get away with it
+            from: 2,
             term: 1,
             entries: List<raftpb::Entry>.new(),
             commit: 11,
@@ -723,10 +620,6 @@ test "TestRawNodeCommitPaginationAfterRestart" {
     }
 }
 
-// TestRawNodeBoundedLogGrowthWithPartition tests a scenario where a leader is
-// partitioned from a quorum of nodes. It verifies that the leader's log is
-// protected from unbounded growth even as new entries continue to be proposed.
-// This protection is provided by the MaxUncommittedEntriesSize configuration.
 test "TestRawNodeBoundedLogGrowthWithPartition" {
     let max_entries: usize = 16
     let data = List<u8>.from("testdata")
@@ -738,7 +631,6 @@ test "TestRawNodeBoundedLogGrowthWithPartition" {
     cfg.max_uncommitted_entries_size = max_entry_size
     var raw_node = RawNode<MemoryStorage>.new(own cfg)
 
-    // Become the leader and apply empty entry.
     if raw_node->campaign().error != null {}
     for {
         let rd: Ready = raw_node->ready()
@@ -749,25 +641,17 @@ test "TestRawNodeBoundedLogGrowthWithPartition" {
         }
     }
 
-    // Simulate a network partition while we make our proposals by never
-    // committing anything. These proposals should not cause the leader's
-    // log to grow indefinitely.
     for _ in 0..<1024 {
         if raw_node->propose(data).error != null {}
     }
 
-    // Check the size of leader's uncommitted log tail. It should not exceed the
-    // MaxUncommittedEntriesSize limit.
     testing::expect_eq(raw_node.raft.uncommitted_size, max_entry_size)
 
-    // Recover from the partition. The uncommitted tail of the Raft log should
-    // disappear as entries are committed.
     var rd: Ready = raw_node->ready()
     testing::expect_eq(rd.entries.len(), max_entries)
     append_to_storage(mut raw_node, rd.entries)
     raw_node->advance()
 
-    // Entries are appended, but not applied.
     testing::expect_eq(raw_node.raft.uncommitted_size, max_entry_size)
 
     rd = raw_node->ready()
@@ -779,8 +663,6 @@ test "TestRawNodeBoundedLogGrowthWithPartition" {
 }
 
 test "TestRawNodeConsumeReady" {
-    // Check that readyWithoutAccept() does not call acceptReady (which resets
-    // the messages) but Ready() does.
     let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 3, 1, own s)
     var m1: raftpb::Message = raftpb::Message.new()
@@ -788,7 +670,6 @@ test "TestRawNodeConsumeReady" {
     var m2: raftpb::Message = raftpb::Message.new()
     m2.context = List<u8>.from("bar")
 
-    // Inject first message, make sure it's visible via readyWithoutAccept.
     rn.raft.msgs->push(m1.clone())
     var rd: Ready = rn.ready_without_accept()
     testing::expect_eq(rd.messages.len(), 1)
@@ -796,23 +677,17 @@ test "TestRawNodeConsumeReady" {
     testing::expect_eq(rn.raft.msgs.len(), 1)
     testing::expect_eq(rn.raft.msgs[0], m1)
 
-    // Now call Ready() which should move the message into the Ready (as opposed
-    // to leaving it in both places).
     rd = rn->ready()
     testing::expect_eq(rn.raft.msgs.len(), 0)
     testing::expect_eq(rd.messages.len(), 1)
     testing::expect_eq(rd.messages[0], m1)
 
-    // Add a message to raft to make sure that Advance() doesn't drop it.
     rn.raft.msgs->push(m2.clone())
     rn->advance()
     testing::expect_eq(rn.raft.msgs.len(), 1)
     testing::expect_eq(rn.raft.msgs[0], m2)
 }
 
-// Not upstream (its async scenarios run in rafttest): a single node with
-// async storage writes elects itself and applies a proposal, its Readys
-// handled only through the local append and apply threads' messages.
 test "async storage writes: the local threads' messages replace Advance" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
     var cfg: Config<MemoryStorage> = new_test_config(1, 10, 1, own s)
@@ -856,7 +731,6 @@ test "async storage writes: the local threads' messages replace Advance" {
     }
 
     testing::expect(proposed)
-    // The leader's empty entry, then the proposal.
     testing::expect_eq(applied.len(), 2)
     testing::expect_eq(applied[1].get_data().clone(), List<u8>.from("foo"))
     let status: BasicStatus = rn.basic_status()
@@ -865,9 +739,6 @@ test "async storage writes: the local threads' messages replace Advance" {
     testing::expect_eq(try rn->storage().last_index(), 2)
 }
 
-// Not upstream (rawnode_test.go has no test of these): ReportUnreachable,
-// ReportSnapshot and TransferLeader each step one local message, From the peer
-// and ReportSnapshot's Reject always set (Go's `new(rej)`).
 test "report and transfer methods step their local message" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([1, 2, 3])])
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
@@ -894,8 +765,6 @@ test "report and transfer methods step their local message" {
     )
 }
 
-// Not upstream: TickQuiesced advances the election clock and nothing else; the
-// next Tick then campaigns at once.
 test "tick_quiesced only advances the election clock" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
@@ -912,7 +781,6 @@ test "tick_quiesced only advances the election clock" {
     testing::expect(rn.has_ready())
 }
 
-// Not upstream: WithProgress visits every replica in ID order, learners marked.
 test "with_progress visits peers and learners" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([2, 1]), with_learners([3])])
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
@@ -931,8 +799,6 @@ test "with_progress visits peers and learners" {
     )
 }
 
-// A voter of a three-node group at index 10 (rafttest's
-// `add-nodes 3 voters=(1,2,3) index=10 async-storage-writes=true`).
 fn async_node(id: u64) RawNode<MemoryStorage> {
     var s = MemoryStorage.new()
     var snap: raftpb::Snapshot = raftpb::Snapshot.new()
@@ -947,14 +813,12 @@ fn async_node(id: u64) RawNode<MemoryStorage> {
     return RawNode<MemoryStorage>.new(own cfg)
 }
 
-// Takes a Ready, checks its description and returns its messages.
 fn async_ready(rn: mut RawNode<MemoryStorage>, want: String) List<raftpb::Message> {
     let rd: Ready = rn->ready()
     testing::expect_eq(rd.describe(null), want)
     return rd.messages
 }
 
-// The messages addressed to `to`, in order.
 fn addressed(msgs: []raftpb::Message, to: u64) List<raftpb::Message> {
     var out = List<raftpb::Message>.new()
     for m in msgs {
@@ -965,8 +829,6 @@ fn addressed(msgs: []raftpb::Message, to: u64) List<raftpb::Message> {
     return out
 }
 
-// What rafttest's append and apply threads do with a local storage message:
-// write it (append thread only), then hand back its responses.
 fn process_local(rn: mut RawNode<MemoryStorage>, msgs: []raftpb::Message) List<raftpb::Message> {
     var responses = List<raftpb::Message>.new()
     for m in msgs {
@@ -992,9 +854,6 @@ fn deliver(rn: mut RawNode<MemoryStorage>, msgs: []raftpb::Message) {
     }
 }
 
-// Not upstream as a unit test: the first Readys of testdata's
-// async_storage_writes.txt (which rafttest runs whole), checking the local
-// append and apply messages, their fields and their responses.
 test "async storage writes: append and apply messages as in async_storage_writes.txt" {
     var n1: RawNode<MemoryStorage> = async_node(1)
     var n2: RawNode<MemoryStorage> = async_node(2)
@@ -1086,7 +945,6 @@ test "async storage writes: append and apply messages as in async_storage_writes
 
         """).len(), 2)
 
-    // The apply thread's response moves applied; nothing is left to do.
     deliver(mut n1, process_local(mut n1, addressed(m1, LOCAL_APPEND_THREAD)))
     deliver(mut n1, process_local(mut n1, addressed(m1, LOCAL_APPLY_THREAD)))
     testing::expect_eq(n1.basic_status().applied, 11)

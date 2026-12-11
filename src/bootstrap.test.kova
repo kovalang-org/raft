@@ -17,8 +17,6 @@
 import std::testing
 import raft::raftpb
 
-// The Readys upstream's TestNodeStart (node_test.go) expects from a node that
-// StartNode (NewRawNode + Bootstrap) started, driven here through RawNode.
 test "bootstrap starts a node with its peers' conf changes" {
     let cc = raftpb::ConfChange{ type: raftpb::ConfChangeType.AddNode, node_id: 1, .. }
     let ccdata: List<u8> = cc.marshal()
@@ -55,11 +53,9 @@ test "bootstrap starts a node with its peers' conf changes" {
     rn->advance()
 
     try rn->campaign()
-    // Persist vote.
     rd = rn->ready()
     append_to_storage(mut rn, rd.entries)
     rn->advance()
-    // Append empty entry.
     rd = rn->ready()
     append_to_storage(mut rn, rd.entries)
     rn->advance()

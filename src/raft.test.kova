@@ -22,8 +22,6 @@ import std::testing
 import raft::raftpb
 import raft::tracker
 
-// A message with only its type and ends set, as the tests' literals start:
-// `&pb.Message{From: new(uint64(from)), To: new(uint64(to)), Type: t.Enum()}`.
 fn new_message(from: u64, to: u64, t: raftpb::MessageType) raftpb::Message {
     return raftpb::Message{
         type: t,
@@ -35,34 +33,27 @@ fn new_message(from: u64, to: u64, t: raftpb::MessageType) raftpb::Message {
     }
 }
 
-// A MsgProp carrying one entry with the given data.
 fn new_prop(from: u64, to: u64, data: String) raftpb::Message {
     var m: raftpb::Message = new_message(from, to, raftpb::MessageType.MsgProp)
     m.entries->push(data_entry(data))
     return m
 }
 
-// `&pb.Entry{Data: []byte(data)}`.
 fn data_entry(data: String) raftpb::Entry {
     return raftpb::Entry{ data: List<u8>.from(data), .. }
 }
 
-// nextEnts returns the appliable entries and updates the applied index. The
-// storage is the node's own (Go passes it beside the node, which shares it).
 fn next_ents(r: mut Raft<MemoryStorage>) List<raftpb::Entry> {
-    // Append unstable entries.
     let unstable: List<raftpb::Entry> = r.raft_log.next_unstable_ents().clone()
     if r.raft_log.storage->append(unstable).error != null {
         panic("append to storage failed")
     }
     r.raft_log->stable_to(r.raft_log.last_entry_id(), mut r.logger)
 
-    // Run post-append steps.
     r->advance_messages_after_append()
 
-    // Return committed entries.
     let ents: List<raftpb::Entry> = r.raft_log.next_committed_ents(true)
-    r.raft_log->applied_to(r.raft_log.committed, 0)  // size
+    r.raft_log->applied_to(r.raft_log.committed, 0)
     return ents
 }
 
@@ -118,9 +109,6 @@ fn ents_with_config(config_func: ?fn(mut Config<MemoryStorage>), terms: []u64) R
     return sm
 }
 
-// votedWithConfig creates a raft state machine with Vote and Term set
-// to the given value but no log entries (indicating that it voted in
-// the given term but has not received any logs).
 fn voted_with_config(
     config_func: ?fn(mut Config<MemoryStorage>),
     vote: u64,
@@ -145,8 +133,6 @@ fn expect_one_message(r: mut Raft<MemoryStorage>) raftpb::Message {
     return msgs->remove_at(0)
 }
 
-// A node of the test network: a raft node or a black hole. (Go: the
-// stateMachine interface, implemented by *raft and *blackHole.)
 enum StateMachine {
     Node {
         r: Raft<MemoryStorage>,
@@ -185,27 +171,16 @@ struct Network {
     dropm: Map<Connem, f64>,
     ignorem: Set<raftpb::MessageType>,
 
-    // msgHook is called for each message sent. It may inspect the
-    // message and return true to send it or false to drop it.
     msg_hook: ?fn(raftpb::Message) bool,
-    // The messages msg_hook dropped, in order (Go's hooks keep the ones they
-    // need in their captures).
     hook_dropped: List<raftpb::Message>,
 
-    // Go's math/rand for the drop percentages.
     rand: random::PredictableGenerator,
 }
 
-// newNetwork initializes a network from peers.
-// A null node will be replaced with a new raft node.
-// A raft node will get its k, id.
-// When using a raft node, the address list is always [1, n].
 fn new_network(peers: own List<?StateMachine>) Network {
     return new_network_with_config(null, own peers)
 }
 
-// newNetworkWithConfig is like newNetwork but calls the given func to
-// modify the configuration of any state machines it creates.
 fn new_network_with_config(
     config_func: ?fn(mut Config<MemoryStorage>),
     peers: own List<?StateMachine>,
@@ -231,7 +206,6 @@ fn new_network_with_config(
         var v: StateMachine = own p
         match v {
             StateMachine.Node => {
-                // TODO(tbg): this is all pretty confused. Clean this up.
                 let learners: Set<u64> = v.r.trk.config.learners.clone()
                 v.r.id = id
                 v.r.trk = tracker::ProgressTracker.new(
@@ -268,7 +242,6 @@ fn pre_vote_config(c: mut Config<MemoryStorage>) {
     c.pre_vote = true
 }
 
-// The raft node with the given ID (Go: `nt.peers[id].(*raft)`).
 fn (nw: Network).raft(id: u64) Raft<MemoryStorage> in nw {
     let p: StateMachine = nw.peers.at(id)
     match p {
@@ -301,16 +274,16 @@ fn (nw: mut Network)->drop(from: u64, to: u64, perc: f64) {
 }
 
 fn (nw: mut Network)->cut(one: u64, other: u64) {
-    nw->drop(one, other, 2.0)  // always drop
-    nw->drop(other, one, 2.0)  // always drop
+    nw->drop(one, other, 2.0)
+    nw->drop(other, one, 2.0)
 }
 
 fn (nw: mut Network)->isolate(id: u64) {
     for i in 0..<nw.peers.len() {
         let nid: u64 = u64(i) + 1
         if nid != id {
-            nw->drop(id, nid, 1.0)  // always drop
-            nw->drop(nid, id, 1.0)  // always drop
+            nw->drop(id, nid, 1.0)
+            nw->drop(nid, id, 1.0)
         }
     }
 }
@@ -331,7 +304,6 @@ fn (nw: mut Network)->filter(msgs: own List<raftpb::Message>) List<raftpb::Messa
             continue
         }
         if m.get_type() == raftpb::MessageType.MsgHup {
-            // hups never go over the network, so don't drop them but panic
             panic("unexpected msgHup")
         }
         let perc: f64 = nw.dropm.get(Connem{ from: m.get_from(), to: m.get_to() }) ?? 0.0
@@ -358,9 +330,6 @@ fn ids_by_size(size: usize) List<u64> {
     return ids
 }
 
-// setRandomizedElectionTimeout set up the value by caller instead of choosing
-// by system, in some test scenario we need to fill in some expected value to
-// ensure the certainty
 fn (r: mut Raft<S>)->set_randomized_election_timeout(v: i64) {
     r.randomized_election_timeout = v
 }
@@ -382,7 +351,6 @@ fn new_test_config(
     }
 }
 
-// Go's testMemoryStorageOptions, functions over the storage: what each sets.
 enum TestMemoryStorageOption {
     Peers {
         ids: List<u64>,
@@ -436,7 +404,6 @@ test "TestProgressLeader" {
     r->become_leader()
     r.trk.progress->at(2)->become_replicate()
 
-    // Send proposals to r1. The first 5 entries should be queued in the unstable log.
     var prop_msg: raftpb::Message = new_message(1, 1, raftpb::MessageType.MsgProp)
     prop_msg.entries->push(data_entry("foo"))
     for i in 0..<5 {
@@ -459,7 +426,6 @@ test "TestProgressLeader" {
     testing::expect_eq(r.trk.progress.at(1).next, 7)
 }
 
-// TestProgressResumeByHeartbeatResp ensures raft.heartbeat reset progress.paused by heartbeat response.
 test "TestProgressResumeByHeartbeatResp" {
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -501,9 +467,6 @@ test "TestProgressPaused" {
     testing::expect_eq(ms.len(), 1)
 }
 
-// Steps an append response from 2 acking index and checks the appends sent
-// back carry exp_entries entries each; returns the last index sent (Go: the
-// test's ackAndVerify closure).
 fn ack_and_verify(r: mut Raft<MemoryStorage>, index: u64, exp_entries: []usize) u64 {
     var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgAppResp)
     m.index = index
@@ -533,15 +496,13 @@ test "TestProgressFlowControl" {
     )
     cfg.max_inflight_msgs = 3
     cfg.max_size_per_msg = 2048
-    cfg.max_inflight_bytes = 9000  // A little over MaxInflightMsgs * MaxSizePerMsg.
+    cfg.max_inflight_bytes = 9000
     var r: Raft<MemoryStorage> = Raft<MemoryStorage>.new(own cfg)
     r->become_candidate()
     r->become_leader()
 
-    // Throw away all the messages relating to the initial election.
     r->read_messages()
 
-    // While node 2 is in probe state, propose a bunch of entries.
     r.trk.progress->at(2)->become_probe()
     var blob = ""
     for _ in 0..<1000 {
@@ -554,7 +515,6 @@ test "TestProgressFlowControl" {
     for i in 0..<22 {
         var m: raftpb::Message = new_message(1, 1, raftpb::MessageType.MsgProp)
         if i >= 10 && i < 16 {
-            // Temporarily send large messages.
             m.entries->push(data_entry(large))
         } else {
             m.entries->push(data_entry(blob))
@@ -563,9 +523,6 @@ test "TestProgressFlowControl" {
     }
 
     let ms: List<raftpb::Message> = r->read_messages()
-    // First append has two entries: the empty entry to confirm the
-    // election, and the first proposal (only one proposal gets sent
-    // because we're in probe state).
     testing::expect_eq(ms.len(), 1)
     testing::expect_eq(ms[0].get_type(), raftpb::MessageType.MsgApp)
 
@@ -574,27 +531,15 @@ test "TestProgressFlowControl" {
     testing::expect_eq(ms[0].entries[0].get_data().len(), 0)
     testing::expect_eq(ms[0].entries[1].get_data().len(), 1000)
 
-    // When this append is acked, we change to replicate state and can
-    // send multiple messages at once.
     var index: u64 = ack_and_verify(mut r, ms[0].entries[1].get_index(), [2, 2, 2])
-    // Ack all three of those messages together and get another 3 messages. The
-    // third message contains a single large entry, in contrast to 2 before.
     index = ack_and_verify(mut r, index, [2, 1, 1])
-    // All subsequent messages contain one large entry, and we cap at 2 messages
-    // because it overflows MaxInflightBytes.
     index = ack_and_verify(mut r, index, [1, 1])
     index = ack_and_verify(mut r, index, [1, 1])
-    // Start getting small messages again.
     index = ack_and_verify(mut r, index, [1, 2, 2])
     ack_and_verify(mut r, index, [2])
 }
 
 test "TestUncommittedEntryLimit" {
-    // Use a relatively large number of entries here to prevent regression of a
-    // bug which computed the size before it was fixed. This test would fail
-    // with the bug, either because we'd get dropped proposals earlier than we
-    // expect them, or because the final tally ends up nonzero. (At the time of
-    // writing, the former).
     let max_entries: usize = 1024
     let test_entry: raftpb::Entry = data_entry("testdata")
     let max_entry_size: u64 = u64(max_entries) * payload_size(test_entry)
@@ -608,19 +553,17 @@ test "TestUncommittedEntryLimit" {
         new_test_memory_storage([with_peers([1, 2, 3])]),
     )
     cfg.max_uncommitted_entries_size = max_entry_size
-    cfg.max_inflight_msgs = 2 * 1024  // avoid interference
+    cfg.max_inflight_msgs = 2 * 1024
     var r: Raft<MemoryStorage> = Raft<MemoryStorage>.new(own cfg)
     r->become_candidate()
     r->become_leader()
     testing::expect_eq(r.uncommitted_size, 0)
 
-    // Set the two followers to the replicate state. Commit to tail of log.
     let num_followers: usize = 2
     r.trk.progress->at(2)->become_replicate()
     r.trk.progress->at(3)->become_replicate()
     r.uncommitted_size = 0
 
-    // Send proposals to r1. The first 5 entries should be appended to the log.
     var prop_msg: raftpb::Message = new_message(1, 1, raftpb::MessageType.MsgProp)
     prop_msg.entries->push(test_entry.clone())
     var prop_ents = List<raftpb::Entry>.new()
@@ -632,18 +575,13 @@ test "TestUncommittedEntryLimit" {
         prop_ents->push(test_entry.clone())
     }
 
-    // Send one more proposal to r1. It should be rejected.
     testing::expect_err(r->step(prop_msg), StepError.ProposalDropped)
 
-    // Read messages and reduce the uncommitted size as if we had committed
-    // these entries.
     var ms: List<raftpb::Message> = r->read_messages()
     testing::expect_eq(ms.len(), max_entries * num_followers)
     r->reduce_uncommitted_size(payloads_size(prop_ents))
     testing::expect_eq(r.uncommitted_size, 0)
 
-    // Send a single large proposal to r1. Should be accepted even though it
-    // pushes us above the limit because we were beneath it before the proposal.
     prop_ents = List<raftpb::Entry>.new()
     for _ in 0..<(2 * max_entries) {
         prop_ents->push(test_entry.clone())
@@ -652,18 +590,12 @@ test "TestUncommittedEntryLimit" {
     prop_msg_large.entries = prop_ents.clone()
     testing::expect(r->step(prop_msg_large).error == null)
 
-    // Send one more proposal to r1. It should be rejected, again.
     testing::expect_err(r->step(prop_msg), StepError.ProposalDropped)
 
-    // But we can always append an entry with no Data. This is used both for the
-    // leader's first empty entry and for auto-transitioning out of joint config
-    // states.
     var empty: raftpb::Message = new_message(1, 1, raftpb::MessageType.MsgProp)
     empty.entries->push(raftpb::Entry{ .. })
     testing::expect(r->step(empty).error == null)
 
-    // Read messages and reduce the uncommitted size as if we had committed
-    // these entries.
     ms = r->read_messages()
     testing::expect_eq(ms.len(), 2 * num_followers)
     r->reduce_uncommitted_size(payloads_size(prop_ents))
@@ -684,9 +616,6 @@ fn test_leader_election(pre_vote: bool) {
     var cand_term: u64 = 1
     if pre_vote {
         cfg = pre_vote_config
-        // In pre-vote mode, an election that fails to complete
-        // leaves the node in pre-candidate state without advancing
-        // the term.
         cand_state = StateType.PreCandidate
         cand_term = 0
     } else {
@@ -751,8 +680,6 @@ fn test_leader_election(pre_vote: bool) {
             exp_term: 1,
         },
     )
-    // three logs further along than 0, but in the same term so rejections
-    // are returned instead of the votes being ignored.
     var peers = List<?StateMachine>.new()
     peers->push(null)
     peers->push(StateMachine.Node{ r: ents_with_config(cfg, [1]) })
@@ -782,8 +709,6 @@ struct LeaderElectionCase {
     exp_term: u64,
 }
 
-// TestLearnerElectionTimeout verfies that the leader should not start election even
-// when times out.
 test "TestLearnerElectionTimeout" {
     var n1: Raft<MemoryStorage> = new_test_learner_raft(
         1,
@@ -801,7 +726,6 @@ test "TestLearnerElectionTimeout" {
     n1->become_follower(1, NONE)
     n2->become_follower(1, NONE)
 
-    // n2 is learner. Learner should not start election even when times out.
     n2->set_randomized_election_timeout(n2.election_timeout)
     for _ in 0..<n2.election_timeout {
         n2->tick()
@@ -810,8 +734,6 @@ test "TestLearnerElectionTimeout" {
     testing::expect_eq(n2.state, StateType.Follower)
 }
 
-// TestLearnerPromotion verifies that the learner should not election until
-// it is promoted to a normal peer.
 test "TestLearnerPromotion" {
     var n1: Raft<MemoryStorage> = new_test_learner_raft(
         1,
@@ -836,7 +758,6 @@ test "TestLearnerPromotion" {
 
     testing::expect(nt.raft(1).state != StateType.Leader)
 
-    // n1 should become leader
     let r1: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     r1->set_randomized_election_timeout(r1.election_timeout)
     for _ in 0..<r1.election_timeout {
@@ -858,7 +779,6 @@ test "TestLearnerPromotion" {
     nt->raft_mut(2)->apply_conf_change(add2.as_v2())
     testing::expect(!nt.raft(2).is_learner)
 
-    // n2 start election, should become leader
     let r2: mut Raft<MemoryStorage> = mut nt->raft_mut(2)
     r2->set_randomized_election_timeout(r2.election_timeout)
     for _ in 0..<r2.election_timeout {
@@ -872,8 +792,6 @@ test "TestLearnerPromotion" {
     testing::expect_eq(nt.raft(2).state, StateType.Leader)
 }
 
-// TestLearnerCanVote checks that a learner can vote when it receives a valid Vote request.
-// See (*raft).Step for why this is necessary and correct behavior.
 test "TestLearnerCanVote" {
     var n2: Raft<MemoryStorage> = new_test_learner_raft(
         2,
@@ -893,7 +811,6 @@ test "TestLearnerCanVote" {
     let msgs: List<raftpb::Message> = n2->read_messages()
     testing::expect_eq(msgs.len(), 1)
     testing::expect_eq(msgs[0].get_type(), raftpb::MessageType.MsgVoteResp)
-    // expected learner to not reject vote
     testing::expect(!msgs[0].get_reject())
 }
 
@@ -905,10 +822,6 @@ test "TestLeaderCyclePreVote" {
     test_leader_cycle(true)
 }
 
-// testLeaderCycle verifies that each node in a cluster can campaign
-// and be elected in turn. This ensures that elections (including
-// pre-vote) work when not starting from a clean slate (as they do in
-// TestLeaderElection)
 fn test_leader_cycle(pre_vote: bool) {
     let cfg: ?fn(mut Config<MemoryStorage>)
     if pre_vote {
@@ -934,10 +847,6 @@ fn test_leader_cycle(pre_vote: bool) {
     }
 }
 
-// TestLeaderElectionOverwriteNewerLogs tests a scenario in which a
-// newly-elected leader does *not* have the newest (i.e. highest term)
-// log entries, and must overwrite higher-term log entries with
-// lower-term ones.
 test "TestLeaderElectionOverwriteNewerLogs" {
     test_leader_election_overwrite_newer_logs(false)
 }
@@ -953,42 +862,22 @@ fn test_leader_election_overwrite_newer_logs(pre_vote: bool) {
     } else {
         cfg = null
     }
-    // This network represents the results of the following sequence of
-    // events:
-    // - Node 1 won the election in term 1.
-    // - Node 1 replicated a log entry to node 2 but died before sending
-    //   it to other nodes.
-    // - Node 3 won the second election in term 2.
-    // - Node 3 wrote an entry to its logs but died without sending it
-    //   to any other nodes.
-    //
-    // At this point, nodes 1, 2, and 3 all have uncommitted entries in
-    // their logs and could win an election at term 3. The winner's log
-    // entry overwrites the losers'. (TestLeaderSyncFollowerLog tests
-    // the case where older log entries are overwritten, so this test
-    // focuses on the case where the newer entries are lost).
     var peers = List<?StateMachine>.new()
-    peers->push(StateMachine.Node{ r: ents_with_config(cfg, [1]) })  // Node 1: Won first election
-    peers->push(StateMachine.Node{ r: ents_with_config(cfg, [1]) })  // Node 2: Got logs from node 1
-    peers->push(StateMachine.Node{ r: ents_with_config(cfg, [2]) })  // Node 3: Won second election
-    peers->push(StateMachine.Node{ r: voted_with_config(cfg, 3, 2) })  // Node 4: Voted but didn't get logs
-    peers->push(StateMachine.Node{ r: voted_with_config(cfg, 3, 2) })  // Node 5: Voted but didn't get logs
+    peers->push(StateMachine.Node{ r: ents_with_config(cfg, [1]) })
+    peers->push(StateMachine.Node{ r: ents_with_config(cfg, [1]) })
+    peers->push(StateMachine.Node{ r: ents_with_config(cfg, [2]) })
+    peers->push(StateMachine.Node{ r: voted_with_config(cfg, 3, 2) })
+    peers->push(StateMachine.Node{ r: voted_with_config(cfg, 3, 2) })
     var n: Network = new_network_with_config(cfg, own peers)
 
-    // Node 1 campaigns. The election fails because a quorum of nodes
-    // know about the election that already happened at term 2. Node 1's
-    // term is pushed ahead to 2.
     n->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
     testing::expect_eq(n.raft(1).state, StateType.Follower)
     testing::expect_eq(n.raft(1).term, 2)
 
-    // Node 1 campaigns again with a higher term. This time it succeeds.
     n->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
     testing::expect_eq(n.raft(1).state, StateType.Leader)
     testing::expect_eq(n.raft(1).term, 3)
 
-    // Now all nodes agree on a log entry with term 1 at index 1 (and
-    // term 3 at index 2).
     for id in 1..=5 {
         let entries: List<raftpb::Entry> = n.raft(u64(id)).raft_log.all_entries()
         testing::expect_eq(entries.len(), 2)
@@ -1025,8 +914,6 @@ fn test_vote_from_any_state(vt: raftpb::MessageType) {
             }
         }
 
-        // Note that setting our state above may have advanced r.Term
-        // past its initial value.
         let orig_term: u64 = r.term
         let new_term: u64 = r.term + 1
 
@@ -1046,17 +933,13 @@ fn test_vote_from_any_state(vt: raftpb::MessageType) {
         testing::expect_eq(resp.get_type(), vote_resp_msg_type(vt))
         testing::expect(!resp.get_reject())
 
-        // If this was a real vote, we reset our state and term.
         if vt == raftpb::MessageType.MsgVote {
             testing::expect_eq(r.state, StateType.Follower)
             testing::expect_eq(r.term, new_term)
             testing::expect_eq(r.vote, 2)
         } else {
-            // In a prevote, nothing changes.
             testing::expect_eq(r.state, st)
             testing::expect_eq(r.term, orig_term)
-            // if st == StateFollower or StatePreCandidate, r hasn't voted yet.
-            // In StateCandidate or StateLeader, it's voted for itself.
             testing::expect(r.vote == NONE || r.vote == 1)
         }
     }
@@ -1123,7 +1006,6 @@ test "TestLogReplication" {
     }
 }
 
-// TestLearnerLogReplication tests that a learner can receive entries from the leader.
 test "TestLearnerLogReplication" {
     var n1: Raft<MemoryStorage> = new_test_learner_raft(
         1,
@@ -1155,7 +1037,6 @@ test "TestLearnerLogReplication" {
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgBeat)])
 
-    // n1 is leader and n2 is learner
     testing::expect_eq(nt.raft(1).state, StateType.Leader)
     testing::expect(nt.raft(2).is_learner)
 
@@ -1182,14 +1063,10 @@ test "TestSingleNodeCommit" {
     testing::expect_eq(tt.raft(1).raft_log.committed, 3)
 }
 
-// TestCannotCommitWithoutNewTermEntry tests the entries cannot be committed
-// when leader changes, no new proposal comes in and ChangeTerm proposal is
-// filtered.
 test "TestCannotCommitWithoutNewTermEntry" {
     var tt: Network = new_network(List<?StateMachine>.from([null, null, null, null, null]))
     tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    // 0 cannot reach 2,3,4
     tt->cut(1, 3)
     tt->cut(1, 4)
     tt->cut(1, 5)
@@ -1199,33 +1076,23 @@ test "TestCannotCommitWithoutNewTermEntry" {
 
     testing::expect_eq(tt.raft(1).raft_log.committed, 1)
 
-    // network recovery
     tt->recover()
-    // avoid committing ChangeTerm proposal
     tt->ignore(raftpb::MessageType.MsgApp)
 
-    // elect 2 as the new leader with term 2
     tt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    // no log entries from previous term should be committed
     testing::expect_eq(tt.raft(2).raft_log.committed, 1)
 
     tt->recover()
-    // send heartbeat; reset wait
     tt->send([new_message(2, 2, raftpb::MessageType.MsgBeat)])
-    // append an entry at current term
     tt->send([new_prop(2, 2, "some data")])
-    // expect the committed to be advanced
     testing::expect_eq(tt.raft(2).raft_log.committed, 5)
 }
 
-// TestCommitWithoutNewTermEntry tests the entries could be committed
-// when leader changes, no new proposal comes in.
 test "TestCommitWithoutNewTermEntry" {
     var tt: Network = new_network(List<?StateMachine>.from([null, null, null, null, null]))
     tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    // 0 cannot reach 3,4,5
     tt->cut(1, 3)
     tt->cut(1, 4)
     tt->cut(1, 5)
@@ -1235,12 +1102,8 @@ test "TestCommitWithoutNewTermEntry" {
 
     testing::expect_eq(tt.raft(1).raft_log.committed, 1)
 
-    // network recovery
     tt->recover()
 
-    // elect 2 as the new leader with term 2
-    // after append a ChangeTerm entry from the current term, all entries
-    // should be committed
     tt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
     testing::expect_eq(tt.raft(1).raft_log.committed, 4)
@@ -1268,17 +1131,12 @@ test "TestDuelingCandidates" {
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    // 1 becomes leader since it receives votes from 1 and 2
     testing::expect_eq(nt.raft(1).state, StateType.Leader)
 
-    // 3 stays as candidate since it receives a vote from 3 and a rejection from 2
     testing::expect_eq(nt.raft(3).state, StateType.Candidate)
 
     nt->recover()
 
-    // candidate 3 now increases its term and tries to vote again
-    // we expect it to disrupt the leader 1 since it has a higher term
-    // 3 will be follower again since both 1 and 2 rejects its vote request since 3 does not have a long enough log
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
     testing::expect_eq(nt.raft(3).state, StateType.Follower)
 
@@ -1332,16 +1190,12 @@ test "TestDuelingPreCandidates" {
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    // 1 becomes leader since it receives votes from 1 and 2
     testing::expect_eq(nt.raft(1).state, StateType.Leader)
 
-    // 3 campaigns then reverts to follower when its PreVote is rejected
     testing::expect_eq(nt.raft(3).state, StateType.Follower)
 
     nt->recover()
 
-    // Candidate 3 now increases its term and tries to vote again.
-    // With PreVote, it does not disrupt the leader.
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
     let tests: [3]DuelCase = [
@@ -1359,15 +1213,11 @@ test "TestCandidateConcede" {
     tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
     tt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    // heal the partition
     tt->recover()
-    // send heartbeat; reset wait
     tt->send([new_message(3, 3, raftpb::MessageType.MsgBeat)])
 
     let data = "force follower"
-    // send a proposal to 3 to flush out a MsgApp to 1
     tt->send([new_prop(3, 3, data)])
-    // send heartbeat; flush out commit
     tt->send([new_message(3, 3, raftpb::MessageType.MsgBeat)])
 
     let a: Raft<MemoryStorage> = tt.raft(1)
@@ -1384,8 +1234,6 @@ test "TestCandidateConcede" {
     tt.check_logs(want_log, "")
 }
 
-// Checks that every raft node of the network has the log `want` (an
-// `ltoa`); black holes have none.
 fn (nt: Network).check_logs(want: String, ctx: String) {
     for e in nt.peers.entries() {
         let p: StateMachine = e.value
@@ -1417,16 +1265,13 @@ test "TestSingleNodePreCandidate" {
 
 test "TestOldMessages" {
     var tt: Network = new_network(List<?StateMachine>.from([null, null, null]))
-    // make 0 leader @ term 3
     tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
     tt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
     tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
-    // pretend we're an old leader trying to make progress; this entry is expected to be ignored.
     var app: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgApp)
     app.term = 2
     app.entries = from_index(3).terms([2])
     tt->send([app])
-    // commit a new entry
     tt->send([new_prop(1, 1, "somedata")])
 
     var ents: List<raftpb::Entry> = from_index(0).terms([0, 1, 2, 3, 3])
@@ -1434,8 +1279,6 @@ test "TestOldMessages" {
     let base: String = new_log(storage_of(ents)).ltoa()
     tt.check_logs(base, "")
 }
-
-// TestOldMessagesReply - optimization - reply with new term.
 
 struct ProposalCase {
     network: Network,
@@ -1478,7 +1321,6 @@ test "TestProposal" {
     for j, tt in mut tests {
         let data = "somedata"
 
-        // promote 1 to become leader
         tt.network->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
         tt.network->send([new_prop(1, 1, data)])
 
@@ -1504,10 +1346,8 @@ test "TestProposalByProxy" {
     tests->push(new_network(List<?StateMachine>.from([null, null, StateMachine.BlackHole])))
 
     for j, tt in mut tests {
-        // promote 0 the leader
         tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-        // propose via follower
         tt->send([new_prop(2, 2, "somedata")])
 
         let want_log: RaftLog<MemoryStorage> = new_log(
@@ -1535,17 +1375,14 @@ fn commit_case(matches: []u64, logs: own List<raftpb::Entry>, sm_term: u64, w: u
 
 test "TestCommit" {
     let tests: [14]CommitCase = [
-        // single
         commit_case([1], from_index(1).terms([1]), 1, 1),
         commit_case([1], from_index(1).terms([1]), 2, 0),
         commit_case([2], from_index(1).terms([1, 2]), 2, 2),
         commit_case([1], from_index(1).terms([2]), 2, 1),
-        // odd
         commit_case([2, 1, 1], from_index(1).terms([1, 2]), 1, 1),
         commit_case([2, 1, 1], from_index(1).terms([1, 1]), 2, 0),
         commit_case([2, 1, 2], from_index(1).terms([1, 2]), 2, 2),
         commit_case([2, 1, 2], from_index(1).terms([1, 1]), 2, 0),
-        // even
         commit_case([2, 1, 1, 1], from_index(1).terms([1, 2]), 1, 1),
         commit_case([2, 1, 1, 1], from_index(1).terms([1, 1]), 2, 0),
         commit_case([2, 1, 1, 2], from_index(1).terms([1, 2]), 1, 1),
@@ -1620,14 +1457,10 @@ test "TestPastElectionTimeout" {
     }
 }
 
-// Go's fakeStep, which records that it was called: a stored step function
-// can't capture a flag, so it fails the test instead.
 fn (_: mut Raft<S>)->fake_step(_: raftpb::Message) !StepError {
     panic("the step function was called")
 }
 
-// TestStepIgnoreOldTermMsg to ensure that the Step function ignores the message
-// from old term and does not pass it to the actual stepX function.
 test "TestStepIgnoreOldTermMsg" {
     var sm: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -1650,7 +1483,6 @@ struct HandleMsgAppCase {
     w_reject: bool,
 }
 
-// `&pb.Message{Type: pb.MsgApp.Enum(), Term: …, LogTerm: …, Index: …, Commit: …, Entries: …}`.
 fn msg_app(
     term: u64,
     log_term: u64,
@@ -1670,27 +1502,20 @@ fn msg_app(
     }
 }
 
-// TestHandleMsgApp ensures:
-//  1. Reply false if log doesn’t contain an entry at prevLogIndex whose term matches prevLogTerm.
-//  2. If an existing entry conflicts with a new one (same index but different terms),
-//     delete the existing entry and all that follow it; append any new entries not already in the log.
-//  3. If leaderCommit > commitIndex, set commitIndex = min(leaderCommit, index of last new entry).
 test "TestHandleMsgApp" {
     let tests: [11]HandleMsgAppCase = [
-        // Ensure 1
         HandleMsgAppCase{
             m: msg_app(2, 3, 2, 3, no_entries()),
             w_index: 2,
             w_commit: 0,
             w_reject: true,
-        },  // previous log mismatch
+        },
         HandleMsgAppCase{
             m: msg_app(2, 3, 3, 3, no_entries()),
             w_index: 2,
             w_commit: 0,
             w_reject: true,
-        },  // previous log non-exist
-        // Ensure 2
+        },
         HandleMsgAppCase{
             m: msg_app(2, 1, 1, 1, no_entries()),
             w_index: 2,
@@ -1721,31 +1546,30 @@ test "TestHandleMsgApp" {
             w_commit: 2,
             w_reject: false,
         },
-        // Ensure 3
         HandleMsgAppCase{
             m: msg_app(1, 1, 1, 3, no_entries()),
             w_index: 2,
             w_commit: 1,
             w_reject: false,
-        },  // match entry 1, commit up to last new entry 1
+        },
         HandleMsgAppCase{
             m: msg_app(1, 1, 1, 3, from_index(2).terms([2])),
             w_index: 2,
             w_commit: 2,
             w_reject: false,
-        },  // match entry 1, commit up to last new entry 2
+        },
         HandleMsgAppCase{
             m: msg_app(2, 2, 2, 3, no_entries()),
             w_index: 2,
             w_commit: 2,
             w_reject: false,
-        },  // match entry 2, commit up to last new entry 2
+        },
         HandleMsgAppCase{
             m: msg_app(2, 2, 2, 4, no_entries()),
             w_index: 2,
             w_commit: 2,
             w_reject: false,
-        },  // commit up to log.last()
+        },
     ]
 
     for i, tt in tests {
@@ -1764,7 +1588,6 @@ test "TestHandleMsgApp" {
     }
 }
 
-// TestHandleHeartbeat ensures that the follower commits to the commit in the message.
 test "TestHandleHeartbeat" {
     let commit: u64 = 2
     var m1: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgHeartbeat)
@@ -1774,7 +1597,7 @@ test "TestHandleHeartbeat" {
     m2.term = 2
     m2.commit = commit - 1
     let tests: [2]raftpb::Message = [own m1, own m2]
-    let w_commits: [2]u64 = [commit + 1, commit]  // do not decrease commit
+    let w_commits: [2]u64 = [commit + 1, commit]
 
     for i, m in tests {
         var storage: MemoryStorage = new_test_memory_storage([with_peers([1, 2])])
@@ -1790,7 +1613,6 @@ test "TestHandleHeartbeat" {
     }
 }
 
-// `&pb.Message{From: new(uint64(from)), Type: t.Enum()}`.
 fn msg_from(from: u64, t: raftpb::MessageType) raftpb::Message {
     var m: raftpb::Message = raftpb::Message.new()
     m.type = t
@@ -1798,7 +1620,6 @@ fn msg_from(from: u64, t: raftpb::MessageType) raftpb::Message {
     return m
 }
 
-// TestHandleHeartbeatResp ensures that we re-send log entries when we get a heartbeat response.
 test "TestHandleHeartbeatResp" {
     var storage: MemoryStorage = new_test_memory_storage([with_peers([1, 2])])
     testing::expect(storage->append(from_index(1).terms([1, 2, 3])).error == null)
@@ -1807,23 +1628,19 @@ test "TestHandleHeartbeatResp" {
     sm->become_leader()
     sm.raft_log->commit_to(sm.raft_log.last_index())
 
-    // A heartbeat response from a node that is behind; re-send MsgApp
     if sm->step(msg_from(2, raftpb::MessageType.MsgHeartbeatResp)).error != null {}
     var msgs: List<raftpb::Message> = sm->read_messages()
     testing::expect_eq(msgs.len(), 1)
     testing::expect_eq(msgs[0].get_type(), raftpb::MessageType.MsgApp)
 
-    // A second heartbeat response generates another MsgApp re-send
     if sm->step(msg_from(2, raftpb::MessageType.MsgHeartbeatResp)).error != null {}
     msgs = sm->read_messages()
     testing::expect_eq(msgs.len(), 1)
     testing::expect_eq(msgs[0].get_type(), raftpb::MessageType.MsgApp)
 
-    // Once we have an MsgAppResp, heartbeats no longer send MsgApp.
     var resp: raftpb::Message = msg_from(2, raftpb::MessageType.MsgAppResp)
     resp.index = msgs[0].get_index() + u64(msgs[0].entries.len())
     if sm->step(resp).error != null {}
-    // Consume the message sent in response to MsgAppResp
     sm->read_messages()
 
     if sm->step(msg_from(2, raftpb::MessageType.MsgHeartbeatResp)).error != null {}
@@ -1831,9 +1648,6 @@ test "TestHandleHeartbeatResp" {
     testing::expect_eq(msgs.len(), 0)
 }
 
-// TestRaftFreesReadOnlyMem ensures raft will free read requests from
-// readOnly unconfirmedReads once they are confirmed.
-// related issue: https://github.com/etcd-io/etcd/issues/7571
 test "TestRaftFreesReadOnlyMem" {
     var sm: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -1845,8 +1659,6 @@ test "TestRaftFreesReadOnlyMem" {
     sm->become_leader()
     sm.raft_log->commit_to(sm.raft_log.last_index())
 
-    // leader starts linearizable read request.
-    // more info: raft dissertation 6.4, step 2.
     var req: raftpb::Message = msg_from(2, raftpb::MessageType.MsgReadIndex)
     req.entries->push(data_entry("ctx"))
     if sm->step(req).error != null {}
@@ -1855,43 +1667,31 @@ test "TestRaftFreesReadOnlyMem" {
     testing::expect_eq(msgs[0].get_type(), raftpb::MessageType.MsgHeartbeat)
     testing::expect_eq(sm.read_only.unconfirmed_reads.len(), 1)
 
-    // heartbeat responses from majority of followers (1 in this case)
-    // acknowledge the authority of the leader.
-    // more info: raft dissertation 6.4, step 3.
     var resp: raftpb::Message = msg_from(2, raftpb::MessageType.MsgHeartbeatResp)
     resp.context = msgs[0].context.clone()
     if sm->step(resp).error != null {}
     testing::expect_eq(sm.read_only.unconfirmed_reads.len(), 0)
 }
 
-// TestMsgAppRespWaitReset verifies the resume behavior of a leader
-// MsgAppResp.
 test "TestMsgAppRespWaitReset" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([1, 2, 3])])
     var sm: Raft<MemoryStorage> = new_test_raft(1, 5, 1, own s)
     sm->become_candidate()
     sm->become_leader()
 
-    // Run n1 which includes sending a message like the below
-    // one to n2, but also appending to its own log.
     next_ents(mut sm)
 
-    // Node 2 acks the first entry, making it committed.
     var ack2: raftpb::Message = msg_from(2, raftpb::MessageType.MsgAppResp)
     ack2.index = 1
     if sm->step(ack2).error != null {}
     testing::expect_eq(sm.raft_log.committed, 1)
 
-    // Also consume the MsgApp messages that update Commit on the followers.
     sm->read_messages()
 
-    // A new command is now proposed on node 1.
     var prop: raftpb::Message = msg_from(1, raftpb::MessageType.MsgProp)
     prop.entries->push(raftpb::Entry{ .. })
     if sm->step(prop).error != null {}
 
-    // The command is broadcast to all nodes not in the wait state.
-    // Node 2 left the wait state due to its MsgAppResp, but node 3 is still waiting.
     var msgs: List<raftpb::Message> = sm->read_messages()
     testing::expect_eq(msgs.len(), 1)
     testing::expect_eq(msgs[0].get_type(), raftpb::MessageType.MsgApp)
@@ -1899,7 +1699,6 @@ test "TestMsgAppRespWaitReset" {
     testing::expect_eq(msgs[0].entries.len(), 1)
     testing::expect_eq(msgs[0].entries[0].get_index(), 2)
 
-    // Now Node 3 acks the first entry. This releases the wait and entry 2 is sent.
     var ack3: raftpb::Message = msg_from(3, raftpb::MessageType.MsgAppResp)
     ack3.index = 1
     if sm->step(ack3).error != null {}
@@ -2096,14 +1895,6 @@ fn test_recv_msg_vote(msg_type: raftpb::MessageType) {
         sm.vote = tt.vote_for
         sm.raft_log = new_log(storage_of(from_index(0).terms([0, 2, 2])))
 
-        // raft.Term is greater than or equal to raft.raftLog.lastTerm. In this
-        // test we're only testing MsgVote responses when the campaigning node
-        // has a different raft log compared to the recipient node.
-        // Additionally we're verifying behaviour when the recipient node has
-        // already given out its vote for its current term. We're not testing
-        // what the recipient node does when receiving a message with a
-        // different term number, so we simply initialize both term numbers to
-        // be the same.
         let term: u64 = math::max(sm.raft_log.last_entry_id().term, tt.log_term)
         sm.term = term
         var m: raftpb::Message = msg_from(2, msg_type)
@@ -2162,7 +1953,6 @@ fn StateTransitionCase.of(
     return StateTransitionCase{ from: from, to: to, wallow: wallow, wterm: wterm, wlead: wlead }
 }
 
-// Cases 3, 13 and 14 panic: TestStateTransition/3, /13, /14 below.
 test "TestStateTransition" {
     for i, tt in state_transition_cases() {
         if tt.wallow {
@@ -2316,7 +2106,6 @@ test "TestLeaderStepdownWhenQuorumLost" {
     testing::expect_eq(sm.state, StateType.Follower)
 }
 
-// Three nodes 1, 2, 3 with CheckQuorum, in a network.
 fn check_quorum_network() Network {
     var peers = List<?StateMachine>.new()
     for id in 1..=3 {
@@ -2332,7 +2121,6 @@ fn check_quorum_network() Network {
     return new_network(own peers)
 }
 
-// Ticks the node election_timeout times.
 fn (r: mut Raft<S>)->tick_election_timeout() {
     for _ in 0..<r.election_timeout {
         r->tick()
@@ -2352,10 +2140,8 @@ test "TestLeaderSupersedingWithCheckQuorum" {
 
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    // Peer b rejected c's vote since its electionElapsed had not reached to electionTimeout
     testing::expect_eq(nt.raft(3).state, StateType.Candidate)
 
-    // Letting b's electionElapsed reach to electionTimeout
     nt->raft_mut(2)->tick_election_timeout()
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
@@ -2369,15 +2155,11 @@ test "TestLeaderElectionWithCheckQuorum" {
     let b: mut Raft<MemoryStorage> = mut nt->raft_mut(2)
     b->set_randomized_election_timeout(b.election_timeout + 2)
 
-    // Immediately after creation, votes are cast regardless of the
-    // election timeout.
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
     testing::expect_eq(nt.raft(1).state, StateType.Leader)
     testing::expect_eq(nt.raft(3).state, StateType.Follower)
 
-    // need to reset randomizedElectionTimeout larger than electionTimeout again,
-    // because the value might be reset to electionTimeout since the last state changes
     let a2: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     a2->set_randomized_election_timeout(a2.election_timeout + 1)
     let b2: mut Raft<MemoryStorage> = mut nt->raft_mut(2)
@@ -2390,9 +2172,6 @@ test "TestLeaderElectionWithCheckQuorum" {
     testing::expect_eq(nt.raft(3).state, StateType.Leader)
 }
 
-// TestFreeStuckCandidateWithCheckQuorum ensures that a candidate with a higher term
-// can disrupt the leader even if the leader still "officially" holds the lease, The
-// leader is expected to step down and adopt the candidate's term
 test "TestFreeStuckCandidateWithCheckQuorum" {
     var nt: Network = check_quorum_network()
     let b: mut Raft<MemoryStorage> = mut nt->raft_mut(2)
@@ -2408,7 +2187,6 @@ test "TestFreeStuckCandidateWithCheckQuorum" {
     testing::expect_eq(nt.raft(3).state, StateType.Candidate)
     testing::expect_eq(nt.raft(3).term, nt.raft(2).term + 1)
 
-    // Vote again for safety
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
     testing::expect_eq(nt.raft(2).state, StateType.Follower)
@@ -2420,11 +2198,9 @@ test "TestFreeStuckCandidateWithCheckQuorum" {
     hb.term = nt.raft(1).term
     nt->send([hb])
 
-    // Disrupt the leader so that the stuck peer is freed
     testing::expect_eq(nt.raft(1).state, StateType.Follower)
     testing::expect_eq(nt.raft(3).term, nt.raft(1).term)
 
-    // Vote again, should become leader this time
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
     testing::expect_eq(nt.raft(3).state, StateType.Leader)
@@ -2448,7 +2224,6 @@ test "TestNonPromotableVoterWithCheckQuorum" {
     var nt: Network = new_network(own peers)
     let b2: mut Raft<MemoryStorage> = mut nt->raft_mut(2)
     b2->set_randomized_election_timeout(b2.election_timeout + 1)
-    // Need to remove 2 again to make it a non-promotable node since newNetwork overwritten some internal states
     let rm2 = raftpb::ConfChange{ type: raftpb::ConfChangeType.RemoveNode, node_id: 2, .. }
     b2->apply_conf_change(rm2.as_v2())
 
@@ -2470,9 +2245,6 @@ test "TestCandidateResetTermMsgApp" {
     test_candidate_reset_term(raftpb::MessageType.MsgApp)
 }
 
-// testCandidateResetTerm tests when a candidate receives a
-// MsgHeartbeat or MsgApp from leader, "Step" resets the term
-// with leader's and reverts back to follower.
 fn test_candidate_reset_term(mt: raftpb::MessageType) {
     var peers = List<?StateMachine>.new()
     for id in 1..=3 {
@@ -2490,7 +2262,6 @@ fn test_candidate_reset_term(mt: raftpb::MessageType) {
     testing::expect_eq(nt.raft(2).state, StateType.Follower)
     testing::expect_eq(nt.raft(3).state, StateType.Follower)
 
-    // isolate 3 and increase term in rest
     nt->isolate(3)
 
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
@@ -2499,7 +2270,6 @@ fn test_candidate_reset_term(mt: raftpb::MessageType) {
     testing::expect_eq(nt.raft(1).state, StateType.Leader)
     testing::expect_eq(nt.raft(2).state, StateType.Follower)
 
-    // trigger campaign in isolated c
     let c: mut Raft<MemoryStorage> = mut nt->raft_mut(3)
     c->reset_randomized_election_timeout()
     for _ in 0..<c.randomized_election_timeout {
@@ -2511,20 +2281,13 @@ fn test_candidate_reset_term(mt: raftpb::MessageType) {
 
     nt->recover()
 
-    // leader sends to isolated candidate
-    // and expects candidate to revert to follower
     var m: raftpb::Message = new_message(1, 3, mt)
     m.term = nt.raft(1).term
     nt->send([m])
 
     testing::expect_eq(nt.raft(3).state, StateType.Follower)
-    // follower c term is reset with leader's
     testing::expect_eq(nt.raft(3).term, nt.raft(1).term)
 }
-
-// The following three tests exercise the behavior of a (pre-)candidate when its
-// own self-vote is delivered back to itself after the peer has already learned
-// that it has lost the election. The self-vote should be ignored in these cases.
 
 test "TestCandidateSelfVoteAfterLostElection" {
     test_candidate_self_vote_after_lost_election(false)
@@ -2543,23 +2306,17 @@ fn test_candidate_self_vote_after_lost_election(pre_vote: bool) {
     )
     sm.pre_vote = pre_vote
 
-    // n1 calls an election.
     if sm->step(new_message(1, 1, raftpb::MessageType.MsgHup)).error != null {}
     let steps: List<raftpb::Message> = sm->take_messages_after_append()
 
-    // n1 hears that n2 already won the election before it has had a
-    // change to sync its vote to disk and account for its self-vote.
-    // Becomes a follower.
     var hb: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgHeartbeat)
     hb.term = sm.term
     if sm->step(hb).error != null {}
     testing::expect_eq(sm.state, StateType.Follower)
 
-    // n1 remains a follower even after its self-vote is delivered.
     if sm->step_or_send(own steps).error != null {}
     testing::expect_eq(sm.state, StateType.Follower)
 
-    // Its self-vote does not make its way to its ProgressTracker.
     testing::expect_eq(sm.trk.tally_votes().granted, 0)
 }
 
@@ -2572,14 +2329,10 @@ test "TestCandidateDeliversPreCandidateSelfVoteAfterBecomingCandidate" {
     )
     sm.pre_vote = true
 
-    // n1 calls an election.
     if sm->step(new_message(1, 1, raftpb::MessageType.MsgHup)).error != null {}
     testing::expect_eq(sm.state, StateType.PreCandidate)
     var steps: List<raftpb::Message> = sm->take_messages_after_append()
 
-    // n1 receives pre-candidate votes from both other peers before
-    // voting for itself. n1 becomes a candidate.
-    // NB: pre-vote messages carry the local term + 1.
     var v2: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgPreVoteResp)
     v2.term = sm.term + 1
     if sm->step(v2).error != null {}
@@ -2588,24 +2341,18 @@ test "TestCandidateDeliversPreCandidateSelfVoteAfterBecomingCandidate" {
     if sm->step(v3).error != null {}
     testing::expect_eq(sm.state, StateType.Candidate)
 
-    // n1 remains a candidate even after its delayed pre-vote self-vote is
-    // delivered.
     if sm->step_or_send(own steps).error != null {}
     testing::expect_eq(sm.state, StateType.Candidate)
 
     steps = sm->take_messages_after_append()
 
-    // Its pre-vote self-vote does not make its way to its ProgressTracker.
     testing::expect_eq(sm.trk.tally_votes().granted, 0)
 
-    // A single vote from n2 does not move n1 to the leader.
     var vote: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgVoteResp)
     vote.term = sm.term
     if sm->step(vote).error != null {}
     testing::expect_eq(sm.state, StateType.Candidate)
 
-    // n1 becomes the leader once its self-vote is received because now
-    // quorum is reached.
     if sm->step_or_send(own steps).error != null {}
     testing::expect_eq(sm.state, StateType.Leader)
 }
@@ -2620,24 +2367,18 @@ test "TestLeaderMsgAppSelfAckAfterTermChange" {
     sm->become_candidate()
     sm->become_leader()
 
-    // n1 proposes a write.
     if sm->step(new_prop(1, 1, "somedata")).error != null {}
     let steps: List<raftpb::Message> = sm->take_messages_after_append()
 
-    // n1 hears that n2 is the new leader.
     var hb: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgHeartbeat)
     hb.term = sm.term + 1
     if sm->step(hb).error != null {}
     testing::expect_eq(sm.state, StateType.Follower)
 
-    // n1 advances, ignoring its earlier self-ack of its MsgApp. The
-    // corresponding MsgAppResp is ignored because it carries an earlier term.
     if sm->step_or_send(own steps).error != null {}
     testing::expect_eq(sm.state, StateType.Follower)
 }
 
-// Nodes 1, 2, 3 in a network, each a follower at term 1, with CheckQuorum and
-// PreVote as given.
 fn followers_network(check_quorum: bool, pre_vote: bool) Network {
     var peers = List<?StateMachine>.new()
     for id in 1..=3 {
@@ -2655,21 +2396,18 @@ fn followers_network(check_quorum: bool, pre_vote: bool) Network {
     return new_network(own peers)
 }
 
-// The states of nodes 1, 2, … in order.
 fn (nt: Network).expect_states(states: []StateType) {
     for i, st in states {
         testing::expect_eq(nt.raft(u64(i) + 1).state, st)
     }
 }
 
-// The terms of nodes 1, 2, … in order.
 fn (nt: Network).expect_terms(terms: []u64) {
     for i, term in terms {
         testing::expect_eq(nt.raft(u64(i) + 1).term, term)
     }
 }
 
-// A MsgHeartbeat from the leader 1 to `to` at 1's term.
 fn (nt: Network).heartbeat_from_1(to: u64) raftpb::Message {
     var m: raftpb::Message = new_message(1, to, raftpb::MessageType.MsgHeartbeat)
     m.term = nt.raft(1).term
@@ -2681,64 +2419,32 @@ test "TestDisruptiveFollower" {
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    // check state
     nt.expect_states([StateType.Leader, StateType.Follower, StateType.Follower])
 
-    // etcd server "advanceTicksForElection" on restart;
-    // this is to expedite campaign trigger when given larger
-    // election timeouts (e.g. multi-datacenter deploy)
-    // Or leader messages are being delayed while ticks elapse
     let n3: mut Raft<MemoryStorage> = mut nt->raft_mut(3)
     n3->set_randomized_election_timeout(n3.election_timeout + 2)
     for _ in 0..<(n3.randomized_election_timeout - 1) {
         n3->tick()
     }
 
-    // ideally, before last election tick elapses,
-    // the follower n3 receives "pb.MsgApp" or "pb.MsgHeartbeat"
-    // from leader n1, and then resets its "electionElapsed"
-    // however, last tick may elapse before receiving any
-    // messages from leader, thus triggering campaign
     n3->tick()
 
-    // n1 is still leader yet
-    // while its heartbeat to candidate n3 is being delayed
-
-    // check state
     nt.expect_states([StateType.Leader, StateType.Follower, StateType.Candidate])
 
-    // check term
     nt.expect_terms([2, 2, 3])
 
-    // while outgoing vote requests are still queued in n3,
-    // leader heartbeat finally arrives at candidate n3
-    // however, due to delayed network from leader, leader
-    // heartbeat was sent with lower term than candidate's
     nt->send([nt.heartbeat_from_1(3)])
 
-    // then candidate n3 responds with "pb.MsgAppResp" of higher term
-    // and leader steps down from a message with higher term
-    // this is to disrupt the current leader, so that candidate
-    // with higher term can be freed with following election
-
-    // check state
     nt.expect_states([StateType.Follower, StateType.Follower, StateType.Candidate])
 
-    // check term
     nt.expect_terms([3, 2, 3])
 }
 
-// TestDisruptiveFollowerPreVote tests isolated follower,
-// with slow network incoming from leader, election times out
-// to become a pre-candidate with less log than current leader.
-// Then pre-vote phase prevents this isolated node from forcing
-// current leader to step down, thus less disruptions.
 test "TestDisruptiveFollowerPreVote" {
     var nt: Network = followers_network(true, false)
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    // check state
     nt.expect_states([StateType.Leader, StateType.Follower, StateType.Follower])
 
     nt->isolate(3)
@@ -2751,13 +2457,10 @@ test "TestDisruptiveFollowerPreVote" {
     nt->recover()
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    // check state
     nt.expect_states([StateType.Leader, StateType.Follower, StateType.PreCandidate])
 
-    // check term
     nt.expect_terms([2, 2, 2])
 
-    // delayed leader heartbeat does not force current leader to step down
     nt->send([nt.heartbeat_from_1(3)])
     testing::expect_eq(nt.raft(1).state, StateType.Leader)
 }
@@ -2769,22 +2472,18 @@ struct ReadIndexCase {
     wctx: String,
 }
 
-// `&pb.Message{From: id, To: id, Type: pb.MsgReadIndex, Entries: {{Data: ctx}}}`.
 fn read_index_req(id: u64, ctx: String) raftpb::Message {
     var m: raftpb::Message = new_message(id, id, raftpb::MessageType.MsgReadIndex)
     m.entries->push(data_entry(ctx))
     return m
 }
 
-// A proposal of one empty entry from 1 to itself: `Entries: []*pb.Entry{{}}`.
 fn empty_prop() raftpb::Message {
     var m: raftpb::Message = new_message(1, 1, raftpb::MessageType.MsgProp)
     m.entries->push(raftpb::Entry{ .. })
     return m
 }
 
-// The read-only tests' start: three nodes (ReadOnlyLeaseBased and CheckQuorum
-// with `lease`), b past its election timeout, 1 elected.
 fn read_only_network(lease: bool) Network {
     var peers = List<?StateMachine>.new()
     for id in 1..=3 {
@@ -2810,15 +2509,12 @@ fn read_only_network(lease: bool) Network {
     return nt
 }
 
-// Runs the read-only tests' table: proposals, then a read index request at
-// tt.id, which must answer with tt.wri. `append_on_leader`: nextEnts on the
-// leader after each proposal.
 fn (nt: mut Network)->check_read_index(tests: []ReadIndexCase, append_on_leader: bool) {
     for i, tt in tests {
         for _ in 0..<tt.proposals {
             nt->send([empty_prop()])
             if append_on_leader {
-                next_ents(mut nt->raft_mut(1))  // append the entries on the leader
+                next_ents(mut nt->raft_mut(1))
             }
         }
 
@@ -2890,8 +2586,6 @@ struct ReadOnlyNodeConfig {
     compact_index: u64,
 }
 
-// TestReadOnlyForNewLeader ensures that a leader only accepts MsgReadIndex message
-// when it commits at least one log entry at it term.
 test "TestReadOnlyForNewLeader" {
     let node_configs: [3]ReadOnlyNodeConfig = [
         ReadOnlyNodeConfig{ id: 1, committed: 1, applied: 1, compact_index: 0 },
@@ -2921,14 +2615,11 @@ test "TestReadOnlyForNewLeader" {
     }
     var nt: Network = new_network(own peers)
 
-    // Drop MsgApp to forbid peer a to commit any log entry at its term after it becomes leader.
     nt->ignore(raftpb::MessageType.MsgApp)
-    // Force peer a to become leader.
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
     testing::expect_eq(nt.raft(1).state, StateType.Leader)
 
-    // Ensure peer a drops read only request.
     let windex: u64 = 4
     let wctx = "ctx"
     nt->send([read_index_req(1, wctx)])
@@ -2936,7 +2627,6 @@ test "TestReadOnlyForNewLeader" {
 
     nt->recover()
 
-    // Force peer a to commit a log entry at its term
     let sm: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     for _ in 0..<sm.heartbeat_timeout {
         sm->tick()
@@ -2946,12 +2636,10 @@ test "TestReadOnlyForNewLeader" {
     testing::expect_eq(sm2.raft_log.committed, 4)
     testing::expect_eq(sm2.raft_log.zero_term_on_out_of_bounds(sm2.raft_log.committed), sm2.term)
 
-    // Ensure peer a processed postponed read only request after it committed an entry at its term.
     testing::expect_eq(sm2.read_states.len(), 1)
     testing::expect_eq(sm2.read_states[0].index, windex)
     testing::expect_eq(sm2.read_states[0].request_ctx, List<u8>.from(wctx))
 
-    // Ensure peer a accepts read only request after it committed an entry at its term.
     nt->send([read_index_req(1, wctx)])
     let sm3: Raft<MemoryStorage> = nt.raft(1)
     testing::expect_eq(sm3.read_states.len(), 2)
@@ -2959,25 +2647,20 @@ test "TestReadOnlyForNewLeader" {
     testing::expect_eq(sm3.read_states[1].request_ctx, List<u8>.from(wctx))
 }
 
-// `&pb.ConfChange{Type: pb.ConfChangeRemoveNode.Enum(), NodeId: new(id)}`.
 fn remove_node(id: u64) raftpb::ConfChange {
     return raftpb::ConfChange{ type: raftpb::ConfChangeType.RemoveNode, node_id: id, .. }
 }
 
-// A conf change v1 entry: `&pb.Entry{Type: pb.EntryConfChange.Enum(), Data: ccData}`.
 fn conf_change_entry(cc: raftpb::ConfChange) raftpb::Entry {
     return raftpb::Entry{ type: raftpb::EntryType.ConfChange, data: cc.marshal(), .. }
 }
 
-// A MsgProp from `id` to itself carrying `e`.
 fn prop_of(id: u64, e: own raftpb::Entry) raftpb::Message {
     var m: raftpb::Message = new_message(id, id, raftpb::MessageType.MsgProp)
     m.entries->push(own e)
     return m
 }
 
-// msgHook of TestReadOnlyForNewSingleVoterLeader: 1 never learns that 3 is
-// committed.
 fn hide_commit_3_from_1(m: raftpb::Message) bool {
     return m.get_to() != 1 || m.get_commit() < 3
 }
@@ -2986,9 +2669,6 @@ test "TestReadOnlyForNewSingleVoterLeader" {
     var nt: Network = new_network(List<?StateMachine>.from([null, null]))
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    // Peer 2 proposes its removal (index 2) and x (index 3), and commits both;
-    // peer 1 learns that the removal is committed, but not x. Both peers then
-    // apply the removal.
     let cc: raftpb::ConfChange = remove_node(2)
     nt.msg_hook = hide_commit_3_from_1
     nt->send([prop_of(2, conf_change_entry(cc)), new_prop(2, 2, "x")])
@@ -2997,23 +2677,19 @@ test "TestReadOnlyForNewSingleVoterLeader" {
     nt->raft_mut(1)->apply_conf_change(cc.as_v2())
     nt->raft_mut(2)->apply_conf_change(cc.as_v2())
 
-    // Peer 1, now the only voter, becomes leader.
     let a: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     a->become_candidate()
     a->become_leader()
 
-    // Ensure the read index of a read issued now includes x.
     let wctx = "ctx"
     nt->send([read_index_req(1, wctx)])
     let rs: ?ReadState = read_state_of(nt.raft(1), wctx)
     if rs == null {
         panic("no read state for the read")
     }
-    testing::expect(rs.index >= 3)  // read index
+    testing::expect(rs.index >= 3)
 }
 
-// The first of r's read states for the request `ctx` (Go:
-// `slices.IndexFunc(r.readStates, …)`).
 fn read_state_of(r: Raft<MemoryStorage>, ctx: String) ?ReadState {
     let i: ?usize = r.read_states.index_where(fn(rs: ReadState) bool {
         return rs.request_ctx == List<u8>.from(ctx)
@@ -3024,39 +2700,28 @@ fn read_state_of(r: Raft<MemoryStorage>, ctx: String) ?ReadState {
     return r.read_states[i].clone()
 }
 
-// msgHook of TestReadOnlyDuplicateRequest: delays (but doesn't duplicate) only
-// heartbeat responses, which the network keeps in hook_dropped.
 fn delay_heartbeat_resps(m: raftpb::Message) bool {
     return m.get_type() != raftpb::MessageType.MsgHeartbeatResp
 }
 
-// TestReadOnlyDuplicateRequest ensures that sending multiple ReadIndex requests
-// with the same RequestCtx does not cause invalid readStates to be returned.
 test "TestReadOnlyDuplicateRequest" {
     var net: Network = new_network(List<?StateMachine>.from([null, null, null]))
 
-    // These will be delayed until a new leader gets elected and commits a new entry
     var delayed_msgs = List<raftpb::Message>.new()
 
-    // elect r1 as leader
     net->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    // Create readIndexMsgA; its eventual readIndex must be least readIndexMinimumA
     var read_index_msg_a: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgReadIndex)
     read_index_msg_a.entries->push(data_entry("A"))
     let read_index_minimum_a: u64 = net.raft(1).raft_log.committed
 
-    // Explicitly duplicate readIndexMsgA for later; this would be done either by
-    // the network itself, or by users of the raft library retrying `ReadIndex()`.
     delayed_msgs->push(read_index_msg_a.clone())
 
-    // Process readIndex request, but delay heartbeats until the end of this test
     net.msg_hook = delay_heartbeat_resps
     net->send([read_index_msg_a])
-    net.msg_hook = null  // stop delaying
+    net.msg_hook = null
     delayed_msgs->append(mem::replace(mut net.hook_dropped, List<raftpb::Message>.new()))
 
-    // tick and send whatever raft wants to send; this will finish processing readIndexA
     let r1: mut Raft<MemoryStorage> = mut net->raft_mut(1)
     r1->tick()
     r1->advance_messages_after_append()
@@ -3065,22 +2730,16 @@ test "TestReadOnlyDuplicateRequest" {
 
     net->isolate(1)
 
-    // elect r2 as leader, and commit a new entry
     net->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
     net->send([new_prop(2, 2, "someOp")])
 
-    // Try reading from the disconnected and stale leader r1
-    // Create readIndexMsgB; its eventual readIndex must be least readIndexMinimumB
     let read_index_msg_b: raftpb::Message = read_index_req(1, "B")
     let read_index_minimum_b: u64 = net.raft(2).raft_log.committed
 
     net->send([read_index_msg_b])
     net->recover()
-    // First send the delayed readIndexMsgA, then the delayed heartbeats. This
-    // should not cause B to be confirmed.
     net->send(delayed_msgs)
 
-    // make sure the readIndexes aren't too small (which would violate linearizability)
     for id in 1..=3 {
         for rd in net.raft(u64(id)).read_states {
             if rd.request_ctx == List<u8>.from("A") && rd.index < read_index_minimum_a {
@@ -3092,14 +2751,10 @@ test "TestReadOnlyDuplicateRequest" {
     }
 }
 
-// TestReadOnlyForRemovedLeader ensures that the read index of a leader that
-// removed itself includes the entries the remaining voter has committed since.
 test "TestReadOnlyForRemovedLeader" {
     var nt: Network = new_network(List<?StateMachine>.from([null, null]))
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    // Peer 2 removes itself (index 2), and both peers apply the removal once it
-    // commits. Peer 2 stays leader.
     let cc: raftpb::ConfChange = remove_node(2)
     nt->send([prop_of(2, conf_change_entry(cc))])
     testing::expect_eq(nt.raft(1).raft_log.committed, 2)
@@ -3107,7 +2762,6 @@ test "TestReadOnlyForRemovedLeader" {
     nt->raft_mut(1)->apply_conf_change(cc.as_v2())
     nt->raft_mut(2)->apply_conf_change(cc.as_v2())
 
-    // Peer 1, now the only voter, becomes leader and commits y.
     let a: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     a->become_candidate()
     a->become_leader()
@@ -3115,12 +2769,11 @@ test "TestReadOnlyForRemovedLeader" {
     let y: u64 = nt.raft(1).raft_log.last_index()
     testing::expect_eq(nt.raft(1).raft_log.committed, y)
 
-    // Ensure the read index of a read issued now at peer 2 includes y.
     let wctx = "ctx"
     nt->send([read_index_req(2, wctx)])
     for rs in nt.raft(2).read_states {
         if rs.request_ctx == List<u8>.from(wctx) {
-            testing::expect(rs.index >= y)  // read index
+            testing::expect(rs.index >= y)
         }
     }
 }
@@ -3128,19 +2781,15 @@ test "TestReadOnlyForRemovedLeader" {
 struct LeaderAppRespCase {
     index: u64,
     reject: bool,
-    // progress
     wmatch: u64,
     wnext: u64,
-    // message
     wmsg_num: usize,
     windex: u64,
     wcommitted: u64,
 }
 
 test "TestLeaderAppResp" {
-    // initial progress: match = 0; next = 3
     let tests: [4]LeaderAppRespCase = [
-        // stale resp; no replies
         LeaderAppRespCase{
             index: 3,
             reject: true,
@@ -3150,7 +2799,6 @@ test "TestLeaderAppResp" {
             windex: 0,
             wcommitted: 0,
         },
-        // denied resp; leader does not commit; decrease next and send probing msg
         LeaderAppRespCase{
             index: 2,
             reject: true,
@@ -3160,7 +2808,6 @@ test "TestLeaderAppResp" {
             windex: 1,
             wcommitted: 0,
         },
-        // accept resp; leader commits; broadcast with commit index
         LeaderAppRespCase{
             index: 2,
             reject: false,
@@ -3170,11 +2817,6 @@ test "TestLeaderAppResp" {
             windex: 2,
             wcommitted: 2,
         },
-        // Follower is StateProbing at 0, it sends MsgAppResp for 0 (which
-        // matches the pr.Match) so it is moved to StateReplicate and as many
-        // entries as possible are sent to it (1, 2, and 3). Correspondingly the
-        // Next is then 4 (an Entry at 4 does not exist, indicating the follower
-        // will be up to date should it process the emitted MsgApp).
         LeaderAppRespCase{
             index: 0,
             reject: false,
@@ -3187,8 +2829,6 @@ test "TestLeaderAppResp" {
     ]
 
     for i, tt in tests {
-        // sm term is 1 after it becomes the leader.
-        // thus the last log term must be 1 to be committed.
         var sm: Raft<MemoryStorage> = new_test_raft(
             1,
             10,
@@ -3223,11 +2863,8 @@ test "TestLeaderAppResp" {
     }
 }
 
-// TestBcastBeat is when the leader receives a heartbeat tick, it should
-// send a MsgHeartbeat with m.Index = 0, m.LogTerm=0 and empty entries.
 test "TestBcastBeat" {
     let offset: u64 = 1000
-    // make a state machine with log.offset = 1000
     let s: raftpb::Snapshot = snapshot_of(offset, 1, [1, 2, 3])
     var storage = MemoryStorage.new()
     if storage->apply_snapshot(s).error != null {}
@@ -3241,11 +2878,9 @@ test "TestBcastBeat" {
     }
     sm->advance_messages_after_append()
 
-    // slow follower
     let pr2: mut tracker::Progress = mut sm.trk.progress->at(2)
     pr2.matched = 5
     pr2.next = 6
-    // normal follower
     let last: u64 = sm.raft_log.last_index()
     let pr3: mut tracker::Progress = mut sm.trk.progress->at(3)
     pr3.matched = last
@@ -3288,11 +2923,9 @@ struct RecvMsgBeatCase {
     w_msg: usize,
 }
 
-// TestRecvMsgBeat tests the output of the state machine when receiving MsgBeat
 test "TestRecvMsgBeat" {
     let tests: [3]RecvMsgBeatCase = [
         RecvMsgBeatCase{ state: StateType.Leader, w_msg: 2 },
-        // candidate and follower should ignore MsgBeat
         RecvMsgBeatCase{ state: StateType.Candidate, w_msg: 0 },
         RecvMsgBeatCase{ state: StateType.Follower, w_msg: 0 },
     ]
@@ -3328,7 +2961,6 @@ test "TestRecvMsgBeat" {
 }
 
 struct LeaderIncreaseNextCase {
-    // progress
     state: tracker::StateType,
     next: u64,
 
@@ -3338,14 +2970,11 @@ struct LeaderIncreaseNextCase {
 test "TestLeaderIncreaseNext" {
     let previous_ents: List<raftpb::Entry> = from_index(1).terms([1, 2, 3])
     let tests: [2]LeaderIncreaseNextCase = [
-        // state replicate, optimistically increase next
-        // previous entries + noop entry + propose + 1
         LeaderIncreaseNextCase{
             state: tracker::StateType.Replicate,
             next: 2,
             wnext: u64(previous_ents.len()) + 1 + 1 + 1,
         },
-        // state probe, not optimistically increase next
         LeaderIncreaseNextCase{ state: tracker::StateType.Probe, next: 2, wnext: 2 },
     ]
 
@@ -3383,12 +3012,8 @@ test "TestSendAppendForProgressProbe" {
     r->read_messages()
     r.trk.progress->at(2)->become_probe()
 
-    // each round is a heartbeat
     for i in 0..<3 {
         if i == 0 {
-            // we expect that raft will only send out one msgAPP on the first
-            // loop. After that, the follower is paused until a heartbeat response is
-            // received.
             must_append_entry(mut r, [data_entry("somedata")])
             r->send_append(2)
             let msgs: List<raftpb::Message> = r->read_messages()
@@ -3403,19 +3028,16 @@ test "TestSendAppendForProgressProbe" {
             testing::expect_eq(r->read_messages().len(), 0)
         }
 
-        // do a heartbeat
         for _ in 0..<r.heartbeat_timeout {
             if r->step(new_message(1, 1, raftpb::MessageType.MsgBeat)).error != null {}
         }
         testing::expect(r.trk.progress.at(2).msg_app_flow_paused)
 
-        // consume the heartbeat
         let msgs: List<raftpb::Message> = r->read_messages()
         testing::expect_eq(msgs.len(), 1)
         testing::expect_eq(msgs[0].get_type(), raftpb::MessageType.MsgHeartbeat)
     }
 
-    // a heartbeat response will allow another message to be sent
     if r->step(new_message(2, 1, raftpb::MessageType.MsgHeartbeatResp)).error != null {}
     let msgs: List<raftpb::Message> = r->read_messages()
     testing::expect_eq(msgs.len(), 1)
@@ -3475,7 +3097,6 @@ test "TestRecvMsgUnreachable" {
     r->become_candidate()
     r->become_leader()
     r->read_messages()
-    // set node 2 to state replicate
     let pr: mut tracker::Progress = mut r.trk.progress->at(2)
     pr.matched = 3
     pr->become_replicate()
@@ -3489,7 +3110,6 @@ test "TestRecvMsgUnreachable" {
     testing::expect_eq(pr2.next, wnext)
 }
 
-// `&pb.Snapshot{Metadata: {Index: index, Term: term, ConfState: {Voters: voters}}}`.
 fn snapshot_of(index: u64, term: u64, voters: []u64) raftpb::Snapshot {
     var s = raftpb::Snapshot.new()
     s.metadata.index = index
@@ -3499,7 +3119,7 @@ fn snapshot_of(index: u64, term: u64, voters: []u64) raftpb::Snapshot {
 }
 
 test "TestRestore" {
-    let s: raftpb::Snapshot = snapshot_of(11, 11, [1, 2, 3])  // magic numbers
+    let s: raftpb::Snapshot = snapshot_of(11, 11, [1, 2, 3])
 
     var sm: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -3520,9 +3140,8 @@ test "TestRestore" {
     testing::expect_eq(sm.state, StateType.Follower)
 }
 
-// A snapshot at 11 (term 11) of voters and learners.
 fn snapshot_with_learners(voters: []u64, learners: []u64) raftpb::Snapshot {
-    var s: raftpb::Snapshot = snapshot_of(11, 11, voters)  // magic numbers
+    var s: raftpb::Snapshot = snapshot_of(11, 11, voters)
     s.metadata.conf_state.learners = learners.clone()
     return s
 }
@@ -3553,9 +3172,8 @@ test "TestRestoreWithLearner" {
     testing::expect(!sm->restore(s))
 }
 
-// TestRestoreWithVotersOutgoing tests if outgoing voter can receive and apply snapshot correctly.
 test "TestRestoreWithVotersOutgoing" {
-    var s: raftpb::Snapshot = snapshot_of(11, 11, [2, 3, 4])  // magic numbers
+    var s: raftpb::Snapshot = snapshot_of(11, 11, [2, 3, 4])
     s.metadata.conf_state.voters_outgoing = List<u64>.from([1, 2, 3])
 
     let storage: MemoryStorage = new_test_memory_storage([with_peers([1, 2])])
@@ -3570,21 +3188,12 @@ test "TestRestoreWithVotersOutgoing" {
 
     testing::expect(!sm->restore(s))
 
-    // It should not campaign before actually applying data.
     for _ in 0..<sm.randomized_election_timeout {
         sm->tick()
     }
     testing::expect_eq(sm.state, StateType.Follower)
 }
 
-// TestRestoreVoterToLearner verifies that a normal peer can be downgraded to a
-// learner through a snapshot. At the time of writing, we don't allow
-// configuration changes to do this directly, but note that the snapshot may
-// compress multiple changes to the configuration into one: the voter could have
-// been removed, then readded as a learner and the snapshot reflects both
-// changes. In that case, a voter receives a snapshot telling it that it is now
-// a learner. In fact, the node has to accept that snapshot, or it is
-// permanently cut off from the Raft log.
 test "TestRestoreVoterToLearner" {
     let s: raftpb::Snapshot = snapshot_with_learners([1, 2], [3])
 
@@ -3595,10 +3204,8 @@ test "TestRestoreVoterToLearner" {
     testing::expect(sm->restore(s))
 }
 
-// TestRestoreLearnerPromotion checks that a learner can become to a follower after
-// restoring snapshot.
 test "TestRestoreLearnerPromotion" {
-    let s: raftpb::Snapshot = snapshot_of(11, 11, [1, 2, 3])  // magic numbers
+    let s: raftpb::Snapshot = snapshot_of(11, 11, [1, 2, 3])
 
     let storage: MemoryStorage = new_test_memory_storage([with_peers([1, 2]), with_learners([3])])
     var sm: Raft<MemoryStorage> = new_test_learner_raft(3, 10, 1, own storage)
@@ -3608,9 +3215,7 @@ test "TestRestoreLearnerPromotion" {
     testing::expect(!sm.is_learner)
 }
 
-// TestLearnerReceiveSnapshot tests that a learner can receive a snpahost from leader
 test "TestLearnerReceiveSnapshot" {
-    // restore the state machine from a snapshot so it has a compacted log and a snapshot
     let s: raftpb::Snapshot = snapshot_with_learners([1], [2])
 
     let store: MemoryStorage = new_test_memory_storage([with_peers([1]), with_learners([2])])
@@ -3659,27 +3264,22 @@ test "TestRestoreIgnoreSnapshot" {
 
     var s: raftpb::Snapshot = snapshot_of(commit, 1, [1, 2])
 
-    // ignore snapshot
     testing::expect(!sm->restore(s))
     testing::expect_eq(sm.raft_log.committed, commit)
 
-    // ignore snapshot and fast forward commit
     s.metadata.index = commit + 1
     testing::expect(!sm->restore(s))
     testing::expect_eq(sm.raft_log.committed, commit + 1)
 }
 
-// A leader restored from a snapshot at 11 (so its log is compacted) with peer
-// 2, the start of TestProvideSnap and TestIgnoreProvidingSnap.
 fn leader_after_snapshot() Raft<MemoryStorage> {
-    // restore the state machine from a snapshot so it has a compacted log and a snapshot
     var sm: Raft<MemoryStorage> = new_test_raft(
         1,
         10,
         1,
         new_test_memory_storage([with_peers([1])]),
     )
-    testing::expect(sm->restore(snapshot_of(11, 11, [1, 2])))  // magic numbers
+    testing::expect(sm->restore(snapshot_of(11, 11, [1, 2])))
 
     sm->become_candidate()
     sm->become_leader()
@@ -3689,7 +3289,6 @@ fn leader_after_snapshot() Raft<MemoryStorage> {
 test "TestProvideSnap" {
     var sm: Raft<MemoryStorage> = leader_after_snapshot()
 
-    // force set the next of node 2, so that node 2 needs a snapshot
     let first: u64 = sm.raft_log.first_index()
     sm.trk.progress->at(2).next = first
     var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgAppResp)
@@ -3705,8 +3304,6 @@ test "TestProvideSnap" {
 test "TestIgnoreProvidingSnap" {
     var sm: Raft<MemoryStorage> = leader_after_snapshot()
 
-    // force set the next of node 2, so that node 2 needs a snapshot
-    // change node 2 to be inactive, expect node 1 ignore sending snapshot to 2
     let first: u64 = sm.raft_log.first_index()
     let pr: mut tracker::Progress = mut sm.trk.progress->at(2)
     pr.next = first - 1
@@ -3721,7 +3318,7 @@ test "TestRestoreFromSnapMsg" {
     var m: raftpb::Message = new_message(1, 0, raftpb::MessageType.MsgSnap)
     m.to = null
     m.term = 2
-    m.snapshot = snapshot_of(11, 11, [1, 2])  // magic numbers
+    m.snapshot = snapshot_of(11, 11, [1, 2])
 
     var sm: Raft<MemoryStorage> = new_test_raft(
         2,
@@ -3732,11 +3329,8 @@ test "TestRestoreFromSnapMsg" {
     if sm->step(m).error != null {}
 
     testing::expect_eq(sm.lead, 1)
-    // TODO(bdarnell): what should this test?
 }
 
-// nextEnts on the leader (1), then a snapshot of its storage at the applied
-// index, and the storage compacted to it.
 fn (nt: mut Network)->compact_leader(cs_voters: []u64) {
     let lead: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     next_ents(mut lead)
@@ -3763,8 +3357,6 @@ test "TestSlowNodeRestore" {
     nt->compact_leader(voters)
 
     nt->recover()
-    // send heartbeats so that the leader can learn everyone is active.
-    // node 3 will only be considered as active when node 1 receives a reply from it.
     for {
         nt->send([new_message(1, 1, raftpb::MessageType.MsgBeat)])
         if nt.raft(1).trk.progress.at(3).recent_active {
@@ -3772,23 +3364,17 @@ test "TestSlowNodeRestore" {
         }
     }
 
-    // trigger a snapshot
     nt->send([empty_prop()])
 
-    // trigger a commit
     nt->send([empty_prop()])
     testing::expect_eq(nt.raft(3).raft_log.committed, nt.raft(1).raft_log.committed)
 }
 
-// A conf change v1 entry with no data: `&pb.Entry{Type: pb.EntryConfChange.Enum()}`.
 fn empty_conf_change_entry() raftpb::Entry {
     return raftpb::Entry{ type: raftpb::EntryType.ConfChange, .. }
 }
 
-// TestStepConfig tests that when raft step msgProp in EntryConfChange type,
-// it appends the entry to log and sets pendingConf to be true.
 test "TestStepConfig" {
-    // a raft that cannot make progress
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
         10,
@@ -3803,11 +3389,7 @@ test "TestStepConfig" {
     testing::expect_eq(r.pending_conf_index, index + 1)
 }
 
-// TestStepIgnoreConfig tests that if raft step the second msgProp in
-// EntryConfChange type when the first one is uncommitted, the node will set
-// the proposal to noop and keep its original state.
 test "TestStepIgnoreConfig" {
-    // a raft that cannot make progress
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
         10,
@@ -3833,8 +3415,6 @@ struct NewLeaderPendingConfigCase {
     wpending_index: u64,
 }
 
-// TestNewLeaderPendingConfig tests that new leader sets its pendingConfigIndex
-// based on uncommitted entries.
 test "TestNewLeaderPendingConfig" {
     let tests: [2]NewLeaderPendingConfigCase = [
         NewLeaderPendingConfigCase{ add_entry: false, wpending_index: 0 },
@@ -3858,12 +3438,10 @@ test "TestNewLeaderPendingConfig" {
     }
 }
 
-// `(&pb.ConfChange{NodeId: new(id), Type: t.Enum()}).AsV2()`.
 fn conf_change_v2(id: u64, t: raftpb::ConfChangeType) raftpb::ConfChangeV2 {
     return raftpb::ConfChange{ type: t, node_id: id, .. }.as_v2()
 }
 
-// TestAddNode tests that addNode could update nodes correctly.
 test "TestAddNode" {
     var r: Raft<MemoryStorage> = new_test_raft(1, 10, 1, new_test_memory_storage([with_peers([1])]))
     r->apply_conf_change(conf_change_v2(2, raftpb::ConfChangeType.AddNode))
@@ -3871,33 +3449,26 @@ test "TestAddNode" {
     testing::expect_eq(nodes, List<u64>.from([1, 2]))
 }
 
-// TestAddLearner tests that addLearner could update nodes correctly.
 test "TestAddLearner" {
     var r: Raft<MemoryStorage> = new_test_raft(1, 10, 1, new_test_memory_storage([with_peers([1])]))
-    // Add new learner peer.
     r->apply_conf_change(conf_change_v2(2, raftpb::ConfChangeType.AddLearnerNode))
     testing::expect(!r.is_learner)
     let nodes: List<u64> = r.trk.learner_nodes()
     testing::expect_eq(nodes, List<u64>.from([2]))
     testing::expect(r.trk.progress.at(2).is_learner)
 
-    // Promote peer to voter.
     r->apply_conf_change(conf_change_v2(2, raftpb::ConfChangeType.AddNode))
     testing::expect(!r.trk.progress.at(2).is_learner)
 
-    // Demote r.
     r->apply_conf_change(conf_change_v2(1, raftpb::ConfChangeType.AddLearnerNode))
     testing::expect(r.trk.progress.at(1).is_learner)
     testing::expect(r.is_learner)
 
-    // Promote r again.
     r->apply_conf_change(conf_change_v2(1, raftpb::ConfChangeType.AddNode))
     testing::expect(!r.trk.progress.at(1).is_learner)
     testing::expect(!r.is_learner)
 }
 
-// TestAddNodeCheckQuorum tests that addNode does not trigger a leader election
-// immediately when checkQuorum is set.
 test "TestAddNodeCheckQuorum" {
     var r: Raft<MemoryStorage> = new_test_raft(1, 10, 1, new_test_memory_storage([with_peers([1])]))
     r.check_quorum = true
@@ -3911,14 +3482,10 @@ test "TestAddNodeCheckQuorum" {
 
     r->apply_conf_change(conf_change_v2(2, raftpb::ConfChangeType.AddNode))
 
-    // This tick will reach electionTimeout, which triggers a quorum check.
     r->tick()
 
-    // Node 1 should still be the leader after a single tick.
     testing::expect_eq(r.state, StateType.Leader)
 
-    // After another electionTimeout ticks without hearing from node 2,
-    // node 1 should step down.
     for _ in 0..<r.election_timeout {
         r->tick()
     }
@@ -3926,8 +3493,6 @@ test "TestAddNodeCheckQuorum" {
     testing::expect_eq(r.state, StateType.Follower)
 }
 
-// TestRemoveNode tests that removeNode could update nodes and
-// removed list correctly.
 test "TestRemoveNode" panics "removed all voters" {
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -3938,12 +3503,9 @@ test "TestRemoveNode" panics "removed all voters" {
     r->apply_conf_change(conf_change_v2(2, raftpb::ConfChangeType.RemoveNode))
     testing::expect_eq(r.trk.voter_nodes(), List<u64>.from([1]))
 
-    // Removing the remaining voter will panic.
     r->apply_conf_change(conf_change_v2(1, raftpb::ConfChangeType.RemoveNode))
 }
 
-// TestRemoveLearner tests that removeNode could update nodes and
-// removed list correctly.
 test "TestRemoveLearner" panics "removed all voters" {
     var r: Raft<MemoryStorage> = new_test_learner_raft(
         1,
@@ -3956,7 +3518,6 @@ test "TestRemoveLearner" panics "removed all voters" {
 
     testing::expect_eq(r.trk.learner_nodes().len(), 0)
 
-    // Removing the remaining voter will panic.
     r->apply_conf_change(conf_change_v2(1, raftpb::ConfChangeType.RemoveNode))
 }
 
@@ -3987,7 +3548,6 @@ test "TestPromotable" {
 }
 
 test "TestRaftNodes" {
-    // ids, wids
     let tests: [2][2][3]u64 = [[[1, 2, 3], [1, 2, 3]], [[3, 2, 1], [1, 2, 3]]]
     for i, tt in tests {
         let r: Raft<MemoryStorage> = new_test_raft(
@@ -4020,8 +3580,6 @@ fn test_campaign_while_leader(pre_vote: bool) {
     cfg.pre_vote = pre_vote
     var r: Raft<MemoryStorage> = Raft<MemoryStorage>.new(own cfg)
     testing::expect_eq(r.state, StateType.Follower)
-    // We don't call campaign() directly because it comes after the check
-    // for our current state.
     if r->step(new_message(1, 1, raftpb::MessageType.MsgHup)).error != null {}
     r->advance_messages_after_append()
     testing::expect_eq(r.state, StateType.Leader)
@@ -4033,7 +3591,6 @@ fn test_campaign_while_leader(pre_vote: bool) {
     testing::expect_eq(r.term, term)
 }
 
-// A MsgProp with neither end set, carrying `e`.
 fn anonymous_prop(e: own raftpb::Entry) raftpb::Message {
     var m: raftpb::Message = raftpb::Message.new()
     m.type = raftpb::MessageType.MsgProp
@@ -4041,28 +3598,21 @@ fn anonymous_prop(e: own raftpb::Entry) raftpb::Message {
     return m
 }
 
-// TestCommitAfterRemoveNode verifies that pending commands can become
-// committed when a config change reduces the quorum requirements.
 test "TestCommitAfterRemoveNode" {
-    // Create a cluster with two nodes.
     let s: MemoryStorage = new_test_memory_storage([with_peers([1, 2])])
     var r: Raft<MemoryStorage> = new_test_raft(1, 5, 1, own s)
     r->become_candidate()
     r->become_leader()
 
-    // Begin to remove the second node.
     let cc: raftpb::ConfChange = remove_node(2)
     if r->step(anonymous_prop(conf_change_entry(cc))).error != null {}
 
-    // Stabilize the log and make sure nothing is committed yet.
     testing::expect_eq(next_ents(mut r).len(), 0)
     let cc_index: u64 = r.raft_log.last_index()
 
-    // While the config change is pending, make another proposal.
     let hello = raftpb::Entry{ type: raftpb::EntryType.Normal, data: List<u8>.from("hello"), .. }
     if r->step(anonymous_prop(own hello)).error != null {}
 
-    // Node 2 acknowledges the config change, committing it.
     var ack: raftpb::Message = msg_from(2, raftpb::MessageType.MsgAppResp)
     ack.index = cc_index
     if r->step(ack).error != null {}
@@ -4072,8 +3622,6 @@ test "TestCommitAfterRemoveNode" {
     testing::expect(ents[0].data == null)
     testing::expect_eq(ents[1].get_type(), raftpb::EntryType.ConfChange)
 
-    // Apply the config change. This reduces quorum requirements so the
-    // pending command can now commit.
     r->apply_conf_change(cc.as_v2())
     ents = next_ents(mut r)
     testing::expect_eq(ents.len(), 1)
@@ -4081,8 +3629,6 @@ test "TestCommitAfterRemoveNode" {
     testing::expect_eq(String.over(ents[0].get_data()), "hello")
 }
 
-// Not upstream: the leader's automatic transition out of a joint configuration
-// (Go's appliedTo, run upstream by rawnode_test and the confchange scenarios).
 test "appliedTo leaves an auto-leave joint configuration" {
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -4104,8 +3650,6 @@ test "appliedTo leaves an auto-leave joint configuration" {
     testing::expect(r.trk.config.auto_leave)
     r.logger->take()
 
-    // The pending conf index (the leader's last index at election, 0) is
-    // applied: the leader proposes leaving the joint configuration.
     r->applied_to(0, 0)
     testing::expect_eq(r.raft_log.last_index(), 2)
     testing::expect_eq(r.pending_conf_index, 2)
@@ -4119,11 +3663,9 @@ test "appliedTo leaves an auto-leave joint configuration" {
         "initiating automatic transition out of joint configuration voters=(1 2 3 4)&&(1 2 3) autoleave",
     )
 
-    // Until the proposal applies, another applied index proposes nothing.
     r->applied_to(0, 0)
     testing::expect_eq(r.raft_log.last_index(), 2)
 
-    // A leadership transfer in progress drops the proposal; appliedTo logs it at debug.
     r.pending_conf_index = 0
     r.lead_transferee = 2
     r.logger->enable_debug()
@@ -4142,7 +3684,6 @@ fn check_leader_transfer_state(r: Raft<MemoryStorage>, state: StateType, lead: u
     testing::expect_eq(r.lead_transferee, NONE)
 }
 
-// newNetwork(nil, nil, nil) with 1 elected, the leader-transfer tests' start.
 fn transfer_network() Network {
     var nt: Network = new_network(List<?StateMachine>.from([null, null, null]))
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
@@ -4154,12 +3695,10 @@ test "TestLeaderTransferToUpToDateNode" {
 
     testing::expect_eq(nt.raft(1).lead, 1)
 
-    // Transfer leadership to 2.
     nt->send([new_message(2, 1, raftpb::MessageType.MsgTransferLeader)])
 
     check_leader_transfer_state(nt.raft(1), StateType.Follower, 2)
 
-    // After some log replication, transfer leadership back to 1.
     nt->send([empty_prop()])
 
     nt->send([new_message(1, 2, raftpb::MessageType.MsgTransferLeader)])
@@ -4167,22 +3706,15 @@ test "TestLeaderTransferToUpToDateNode" {
     check_leader_transfer_state(nt.raft(1), StateType.Leader, 1)
 }
 
-// TestLeaderTransferToUpToDateNodeFromFollower verifies transferring should succeed
-// if the transferee has the most up-to-date log entries when transfer starts.
-// Not like TestLeaderTransferToUpToDateNode, where the leader transfer message
-// is sent to the leader, in this test case every leader transfer message is sent
-// to the follower.
 test "TestLeaderTransferToUpToDateNodeFromFollower" {
     var nt: Network = transfer_network()
 
     testing::expect_eq(nt.raft(1).lead, 1)
 
-    // Transfer leadership to 2.
     nt->send([new_message(2, 2, raftpb::MessageType.MsgTransferLeader)])
 
     check_leader_transfer_state(nt.raft(1), StateType.Follower, 2)
 
-    // After some log replication, transfer leadership back to 1.
     nt->send([empty_prop()])
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgTransferLeader)])
@@ -4190,8 +3722,6 @@ test "TestLeaderTransferToUpToDateNodeFromFollower" {
     check_leader_transfer_state(nt.raft(1), StateType.Leader, 1)
 }
 
-// TestLeaderTransferWithCheckQuorum ensures transferring leader still works
-// even the current leader is still under its leader lease
 test "TestLeaderTransferWithCheckQuorum" {
     var nt: Network = new_network(List<?StateMachine>.from([null, null, null]))
     for i in 1..<4 {
@@ -4200,19 +3730,16 @@ test "TestLeaderTransferWithCheckQuorum" {
         r->set_randomized_election_timeout(r.election_timeout + i64(i))
     }
 
-    // Letting peer 2 electionElapsed reach to timeout so that it can vote for peer 1
     nt->raft_mut(2)->tick_election_timeout()
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
     testing::expect_eq(nt.raft(1).state, StateType.Leader)
 
-    // Transfer leadership to 2.
     nt->send([new_message(2, 1, raftpb::MessageType.MsgTransferLeader)])
 
     check_leader_transfer_state(nt.raft(1), StateType.Follower, 2)
 
-    // After some log replication, transfer leadership back to 1.
     nt->send([empty_prop()])
 
     nt->send([new_message(1, 2, raftpb::MessageType.MsgTransferLeader)])
@@ -4229,14 +3756,11 @@ test "TestLeaderTransferToSlowFollower" {
     nt->recover()
     testing::expect_eq(nt.raft(1).trk.progress.at(3).matched, 1)
 
-    // Transfer leadership to 3 when node 3 is lack of log.
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
 
     check_leader_transfer_state(nt.raft(1), StateType.Follower, 3)
 }
 
-// msgHook of TestLeaderTransferAfterSnapshot: drops 3's acceptances (the
-// network keeps them in hook_dropped).
 fn drop_app_resp_from_3(m: raftpb::Message) bool {
     return m.get_type() != raftpb::MessageType.MsgAppResp || m.get_from() != 3 || m.get_reject()
 }
@@ -4253,9 +3777,7 @@ test "TestLeaderTransferAfterSnapshot" {
     nt->recover()
     testing::expect_eq(nt.raft(1).trk.progress.at(3).matched, 1)
 
-    // Snapshot needs to be applied before sending MsgAppResp
     nt.msg_hook = drop_app_resp_from_3
-    // Transfer leadership to 3 when node 3 is lack of snapshot.
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
     testing::expect_eq(nt.raft(1).state, StateType.Leader)
     let filtered: ?raftpb::Message = nt.hook_dropped->pop()
@@ -4263,7 +3785,6 @@ test "TestLeaderTransferAfterSnapshot" {
         panic("no MsgAppResp from 3 dropped")
     }
 
-    // Apply snapshot and resume progress
     let follower: mut Raft<MemoryStorage> = mut nt->raft_mut(3)
     let snap: ?raftpb::Snapshot = follower.raft_log.next_unstable_snapshot()
     if snap == null {
@@ -4282,7 +3803,6 @@ test "TestLeaderTransferAfterSnapshot" {
 test "TestLeaderTransferToSelf" {
     var nt: Network = transfer_network()
 
-    // Transfer leadership to self, there will be noop.
     nt->send([new_message(1, 1, raftpb::MessageType.MsgTransferLeader)])
     check_leader_transfer_state(nt.raft(1), StateType.Leader, 1)
 }
@@ -4290,7 +3810,6 @@ test "TestLeaderTransferToSelf" {
 test "TestLeaderTransferToNonExistingNode" {
     var nt: Network = transfer_network()
 
-    // Transfer leadership to non-existing node, there will be noop.
     nt->send([new_message(4, 1, raftpb::MessageType.MsgTransferLeader)])
     check_leader_transfer_state(nt.raft(1), StateType.Leader, 1)
 }
@@ -4300,7 +3819,6 @@ test "TestLeaderTransferTimeout" {
 
     nt->isolate(3)
 
-    // Transfer leadership to isolated node, wait for timeout.
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
     let lead: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     testing::expect_eq(lead.lead_transferee, 3)
@@ -4327,9 +3845,8 @@ test "TestLeaderTransferIgnoreProposal" {
 
     nt->isolate(3)
 
-    next_ents(mut nt->raft_mut(1))  // handle empty entry
+    next_ents(mut nt->raft_mut(1))
 
-    // Transfer leadership to isolated node to let transfer pending, then send proposal.
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
     testing::expect_eq(nt.raft(1).lead_transferee, 3)
 
@@ -4345,7 +3862,6 @@ test "TestLeaderTransferReceiveHigherTermVote" {
 
     nt->isolate(3)
 
-    // Transfer leadership to isolated node to let transfer pending.
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
     testing::expect_eq(nt.raft(1).lead_transferee, 3)
 
@@ -4362,7 +3878,6 @@ test "TestLeaderTransferRemoveNode" {
 
     nt->ignore(raftpb::MessageType.MsgTimeoutNow)
 
-    // The leadTransferee is removed when leadship transferring.
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
     testing::expect_eq(nt.raft(1).lead_transferee, 3)
 
@@ -4376,7 +3891,6 @@ test "TestLeaderTransferDemoteNode" {
 
     nt->ignore(raftpb::MessageType.MsgTimeoutNow)
 
-    // The leadTransferee is demoted when leadship transferring.
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
     testing::expect_eq(nt.raft(1).lead_transferee, 3)
 
@@ -4391,12 +3905,10 @@ test "TestLeaderTransferDemoteNode" {
         },
     )
 
-    // Make the Raft group commit the LeaveJoint entry.
     lead->apply_conf_change(raftpb::ConfChangeV2.new())
     check_leader_transfer_state(nt.raft(1), StateType.Leader, 1)
 }
 
-// TestLeaderTransferBack verifies leadership can transfer back to self when last transfer is pending.
 test "TestLeaderTransferBack" {
     var nt: Network = transfer_network()
 
@@ -4405,14 +3917,11 @@ test "TestLeaderTransferBack" {
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
     testing::expect_eq(nt.raft(1).lead_transferee, 3)
 
-    // Transfer leadership back to self.
     nt->send([new_message(1, 1, raftpb::MessageType.MsgTransferLeader)])
 
     check_leader_transfer_state(nt.raft(1), StateType.Leader, 1)
 }
 
-// TestLeaderTransferSecondTransferToAnotherNode verifies leader can transfer to another node
-// when last transfer is pending.
 test "TestLeaderTransferSecondTransferToAnotherNode" {
     var nt: Network = transfer_network()
 
@@ -4421,7 +3930,6 @@ test "TestLeaderTransferSecondTransferToAnotherNode" {
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
     testing::expect_eq(nt.raft(1).lead_transferee, 3)
 
-    // Transfer leadership to another node.
     nt->send([new_message(2, 1, raftpb::MessageType.MsgTransferLeader)])
 
     check_leader_transfer_state(nt.raft(1), StateType.Follower, 2)
@@ -4439,7 +3947,6 @@ test "TestLeaderTransferSecondTransferToSameNode" {
     for _ in 0..<lead.heartbeat_timeout {
         lead->tick()
     }
-    // Second transfer leadership request to the same node.
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
 
     let lead2: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
@@ -4450,10 +3957,6 @@ test "TestLeaderTransferSecondTransferToSameNode" {
     check_leader_transfer_state(nt.raft(1), StateType.Leader, 1)
 }
 
-// TestTransferNonMember verifies that when a MsgTimeoutNow arrives at
-// a node that has been removed from the group, nothing happens.
-// (previously, if the node also got votes, it would panic as it
-// transitioned to StateLeader)
 test "TestTransferNonMember" {
     var r: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -4468,13 +3971,7 @@ test "TestTransferNonMember" {
     testing::expect_eq(r.state, StateType.Follower)
 }
 
-// TestNodeWithSmallerTermCanCompleteElection tests the scenario where a node
-// that has been partitioned away (and fallen behind) rejoins the cluster at
-// about the same time the leader node gets partitioned away.
-// Previously the cluster would come to a standstill when run with PreVote
-// enabled.
 test "TestNodeWithSmallerTermCanCompleteElection" {
-    // cause a network partition to isolate node 3
     var nt: Network = followers_network(false, true)
     nt->cut(1, 3)
     nt->cut(2, 3)
@@ -4489,82 +3986,60 @@ test "TestNodeWithSmallerTermCanCompleteElection" {
 
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    // check whether the term values are expected
     nt.expect_terms([3, 3, 1])
 
-    // check state
     nt.expect_states([StateType.Follower, StateType.Leader, StateType.PreCandidate])
 
     nt->raft_mut(3).logger->info("going to bring back peer 3 and kill peer 2")
-    // recover the network then immediately isolate b which is currently
-    // the leader, this is to emulate the crash of b.
     nt->recover()
     nt->cut(2, 1)
     nt->cut(2, 3)
 
-    // call for election
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    // do we have a leader?
     testing::expect(nt.raft(1).state == StateType.Leader || nt.raft(3).state == StateType.Leader)
 }
 
-// TestPreVoteWithSplitVote verifies that after split vote, cluster can complete
-// election in next round.
 test "TestPreVoteWithSplitVote" {
     var nt: Network = followers_network(false, true)
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    // simulate leader down. followers start split vote.
     nt->isolate(1)
     nt->send([
         new_message(2, 2, raftpb::MessageType.MsgHup),
         new_message(3, 3, raftpb::MessageType.MsgHup),
     ])
 
-    // check whether the term values are expected
     testing::expect_eq(nt.raft(2).term, 3)
     testing::expect_eq(nt.raft(3).term, 3)
 
-    // check state
     testing::expect_eq(nt.raft(2).state, StateType.Candidate)
     testing::expect_eq(nt.raft(3).state, StateType.Candidate)
 
-    // node 2 election timeout first
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    // check whether the term values are expected
     testing::expect_eq(nt.raft(2).term, 4)
     testing::expect_eq(nt.raft(3).term, 4)
 
-    // check state
     testing::expect_eq(nt.raft(2).state, StateType.Leader)
     testing::expect_eq(nt.raft(3).state, StateType.Follower)
 }
 
-// TestPreVoteWithCheckQuorum ensures that after a node become pre-candidate,
-// it will checkQuorum correctly.
 test "TestPreVoteWithCheckQuorum" {
     var nt: Network = followers_network(true, true)
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    // isolate node 1. node 2 and node 3 have leader info
     nt->isolate(1)
 
-    // check state
     nt.expect_states([StateType.Leader, StateType.Follower, StateType.Follower])
 
-    // node 2 will ignore node 3's PreVote
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    // Do we have a leader?
     testing::expect(nt.raft(2).state == StateType.Leader || nt.raft(3).state == StateType.Follower)
 }
 
-// TestLearnerCampaign verifies that a learner won't campaign even if it receives
-// a MsgHup or MsgTimeoutNow.
 test "TestLearnerCampaign" {
     var n1: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -4592,40 +4067,25 @@ test "TestLearnerCampaign" {
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
     testing::expect(nt.raft(1).state == StateType.Leader && nt.raft(1).lead == 1)
 
-    // NB: TransferLeader already checks that the recipient is not a learner, but
-    // the check could have happened by the time the recipient becomes a learner,
-    // in which case it will receive MsgTimeoutNow as in this test case and we
-    // verify that it's ignored.
     nt->send([new_message(1, 2, raftpb::MessageType.MsgTimeoutNow)])
     testing::expect_eq(nt.raft(2).state, StateType.Follower)
 }
 
-// simulate rolling update a cluster for Pre-Vote. cluster has 3 nodes [n1, n2, n3].
-// n1 is leader with term 2
-// n2 is follower with term 2
-// n3 is partitioned, with term 4 and less log, state is candidate
 fn new_pre_vote_migration_cluster() Network {
     var nt: Network = followers_network(false, true)
-    // We intentionally do not enable PreVote for n3, this is done so in order
-    // to simulate a rolling restart process where it's possible to have a mixed
-    // version cluster with replicas with PreVote enabled, and replicas without.
     nt->raft_mut(3).pre_vote = false
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    // Cause a network partition to isolate n3.
     nt->isolate(3)
     nt->send([new_prop(1, 1, "some data")])
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    // check state
     nt.expect_states([StateType.Leader, StateType.Follower, StateType.Candidate])
 
-    // check term
     nt.expect_terms([2, 2, 4])
 
-    // Enable prevote on n3, then recover the network
     nt->raft_mut(3).pre_vote = true
     nt->recover()
 
@@ -4635,47 +4095,33 @@ fn new_pre_vote_migration_cluster() Network {
 test "TestPreVoteMigrationCanCompleteElection" {
     var nt: Network = new_pre_vote_migration_cluster()
 
-    // n1 is leader with term 2
-    // n2 is follower with term 2
-    // n3 is pre-candidate with term 4, and less log
-
-    // simulate leader down
     nt->isolate(1)
 
-    // Call for elections from both n2 and n3.
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    // check state
     testing::expect_eq(nt.raft(2).state, StateType.Follower)
     testing::expect_eq(nt.raft(3).state, StateType.PreCandidate)
 
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    // Do we have a leader?
     testing::expect(nt.raft(2).state == StateType.Leader || nt.raft(3).state == StateType.Follower)
 }
 
 test "TestPreVoteMigrationWithFreeStuckPreCandidate" {
     var nt: Network = new_pre_vote_migration_cluster()
 
-    // n1 is leader with term 2
-    // n2 is follower with term 2
-    // n3 is pre-candidate with term 4, and less log
-
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
     nt.expect_states([StateType.Leader, StateType.Follower, StateType.PreCandidate])
 
-    // Pre-Vote again for safety
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
     nt.expect_states([StateType.Leader, StateType.Follower, StateType.PreCandidate])
 
     nt->send([nt.heartbeat_from_1(3)])
 
-    // Disrupt the leader so that the stuck peer is freed
     testing::expect_eq(nt.raft(1).state, StateType.Follower)
     testing::expect_eq(nt.raft(3).term, nt.raft(1).term)
 }
@@ -4685,7 +4131,6 @@ fn test_conf_change_check_before_campaign(v2: bool) {
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
     testing::expect_eq(nt.raft(1).state, StateType.Leader)
 
-    // Begin to remove the third node.
     let cc: raftpb::ConfChange = remove_node(2)
     var e: raftpb::Entry = conf_change_entry(cc)
     if v2 {
@@ -4693,65 +4138,52 @@ fn test_conf_change_check_before_campaign(v2: bool) {
     }
     nt->send([prop_of(1, own e)])
 
-    // Trigger campaign in node 2
     let n2: mut Raft<MemoryStorage> = mut nt->raft_mut(2)
     for _ in 0..<n2.randomized_election_timeout {
         n2->tick()
     }
-    // It's still follower because committed conf change is not applied.
     testing::expect_eq(nt.raft(2).state, StateType.Follower)
 
-    // Transfer leadership to peer 2.
     nt->send([new_message(2, 1, raftpb::MessageType.MsgTransferLeader)])
     testing::expect_eq(nt.raft(1).state, StateType.Leader)
-    // It's still follower because committed conf change is not applied.
     testing::expect_eq(nt.raft(2).state, StateType.Follower)
 
-    // Abort transfer leader
     nt->raft_mut(1)->tick_election_timeout()
 
-    // Advance apply
     next_ents(mut nt->raft_mut(2))
 
-    // Transfer leadership to peer 2 again.
     nt->send([new_message(2, 1, raftpb::MessageType.MsgTransferLeader)])
     testing::expect_eq(nt.raft(1).state, StateType.Follower)
     testing::expect_eq(nt.raft(2).state, StateType.Leader)
 
     let n1: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     next_ents(mut n1)
-    // Trigger campaign in node 2
     for _ in 0..<n1.randomized_election_timeout {
         n1->tick()
     }
     testing::expect_eq(n1.state, StateType.Candidate)
 }
 
-// TestConfChangeCheckBeforeCampaign tests if unapplied ConfChange is checked before campaign.
 test "TestConfChangeCheckBeforeCampaign" {
     test_conf_change_check_before_campaign(false)
 }
 
-// TestConfChangeV2CheckBeforeCampaign tests if unapplied ConfChangeV2 is checked before campaign.
 test "TestConfChangeV2CheckBeforeCampaign" {
     test_conf_change_check_before_campaign(true)
 }
 
 struct FastLogRejectionCase {
-    leader_log: List<raftpb::Entry>,  // Logs on the leader
-    follower_log: List<raftpb::Entry>,  // Logs on the follower
-    follower_compact: u64 = 0,  // Index at which the follower log is compacted.
-    reject_hint_term: u64,  // Expected term included in rejected MsgAppResp.
-    reject_hint_index: u64,  // Expected index included in rejected MsgAppResp.
-    next_append_term: u64,  // Expected term when leader appends after rejected.
-    next_append_index: u64,  // Expected index when leader appends after rejected.
+    leader_log: List<raftpb::Entry>,
+    follower_log: List<raftpb::Entry>,
+    follower_compact: u64 = 0,
+    reject_hint_term: u64,
+    reject_hint_index: u64,
+    next_append_term: u64,
+    next_append_index: u64,
 }
 
 test "TestFastLogRejection" {
     let tests: [9]FastLogRejectionCase = [
-        // This case tests that leader can find the conflict index quickly.
-        // Firstly leader appends (type=MsgApp,index=7,logTerm=4, entries=...);
-        // After rejected leader appends (type=MsgApp,index=3,logTerm=2).
         FastLogRejectionCase{
             leader_log: from_index(1).terms([1, 2, 2, 4, 4, 4, 4]),
             follower_log: from_index(1).terms([1, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3]),
@@ -4761,9 +4193,6 @@ test "TestFastLogRejection" {
             next_append_index: 3,
             ..
         },
-        // This case tests that leader can find the conflict index quickly.
-        // Firstly leader appends (type=MsgApp,index=8,logTerm=5, entries=...);
-        // After rejected leader appends (type=MsgApp,index=4,logTerm=3).
         FastLogRejectionCase{
             leader_log: from_index(1).terms([1, 2, 2, 3, 4, 4, 4, 5]),
             follower_log: from_index(1).terms([1, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3]),
@@ -4773,9 +4202,6 @@ test "TestFastLogRejection" {
             next_append_index: 4,
             ..
         },
-        // This case tests that follower can find the conflict index quickly.
-        // Firstly leader appends (type=MsgApp,index=4,logTerm=1, entries=...);
-        // After rejected leader appends (type=MsgApp,index=1,logTerm=1).
         FastLogRejectionCase{
             leader_log: from_index(1).terms([1, 1, 1, 1]),
             follower_log: from_index(1).terms([1, 2, 2, 4]),
@@ -4785,10 +4211,6 @@ test "TestFastLogRejection" {
             next_append_index: 1,
             ..
         },
-        // This case is similar to the previous case. However, this time, the
-        // leader has a longer uncommitted log tail than the follower.
-        // Firstly leader appends (type=MsgApp,index=6,logTerm=1, entries=...);
-        // After rejected leader appends (type=MsgApp,index=1,logTerm=1).
         FastLogRejectionCase{
             leader_log: from_index(1).terms([1, 1, 1, 1, 1, 1]),
             follower_log: from_index(1).terms([1, 2, 2, 4]),
@@ -4798,10 +4220,6 @@ test "TestFastLogRejection" {
             next_append_index: 1,
             ..
         },
-        // This case is similar to the previous case. However, this time, the
-        // follower has a longer uncommitted log tail than the leader.
-        // Firstly leader appends (type=MsgApp,index=4,logTerm=1, entries=...);
-        // After rejected leader appends (type=MsgApp,index=1,logTerm=1).
         FastLogRejectionCase{
             leader_log: from_index(1).terms([1, 1, 1, 1]),
             follower_log: from_index(1).terms([1, 2, 2, 4, 4, 4]),
@@ -4811,9 +4229,6 @@ test "TestFastLogRejection" {
             next_append_index: 1,
             ..
         },
-        // An normal case that there are no log conflicts.
-        // Firstly leader appends (type=MsgApp,index=5,logTerm=5, entries=...);
-        // After rejected leader appends (type=MsgApp,index=4,logTerm=4).
         FastLogRejectionCase{
             leader_log: from_index(1).terms([1, 1, 1, 4, 5]),
             follower_log: from_index(1).terms([1, 1, 1, 4]),
@@ -4823,7 +4238,6 @@ test "TestFastLogRejection" {
             next_append_index: 4,
             ..
         },
-        // Test case from example comment in stepLeader (on leader).
         FastLogRejectionCase{
             leader_log: from_index(1).terms([2, 5, 5, 5, 5, 5, 5, 5, 5]),
             follower_log: from_index(1).terms([2, 4, 4, 4, 4, 4]),
@@ -4833,7 +4247,6 @@ test "TestFastLogRejection" {
             next_append_index: 1,
             ..
         },
-        // Test case from example comment in handleAppendEntries (on follower).
         FastLogRejectionCase{
             leader_log: from_index(1).terms([2, 2, 2, 2, 2]),
             follower_log: from_index(1).terms([2, 4, 4, 4, 4, 4, 4, 4]),
@@ -4843,16 +4256,10 @@ test "TestFastLogRejection" {
             next_append_index: 1,
             ..
         },
-        // A case when a stale MsgApp from leader arrives after the corresponding
-        // log index got compacted.
-        // A stale (type=MsgApp,index=3,logTerm=3,entries=[(term=3,index=4)]) is
-        // delivered to a follower who has already compacted beyond log index 3. The
-        // MsgAppResp rejection will return same index=3, with logTerm=0. The leader
-        // will rollback by one entry, and send MsgApp with index=2,logTerm=1.
         FastLogRejectionCase{
             leader_log: from_index(1).terms([1, 1, 3]),
             follower_log: from_index(1).terms([1, 1, 3, 3, 3]),
-            follower_compact: 5,  // entries <= index 5 are compacted
+            follower_compact: 5,
             reject_hint_term: 0,
             reject_hint_index: 3,
             next_append_term: 1,
@@ -4868,7 +4275,7 @@ test "TestFastLogRejection" {
         let hs1 = raftpb::HardState{ term: last.get_term() - 1, commit: last.get_index(), .. }
         if s1->set_hard_state(hs1).error != null {}
         var n1: Raft<MemoryStorage> = new_test_raft(1, 10, 1, own s1)
-        n1->become_candidate()  // bumps Term to last.GetTerm()
+        n1->become_candidate()
         n1->become_leader()
 
         var s2 = MemoryStorage.new()
@@ -4879,9 +4286,6 @@ test "TestFastLogRejection" {
         var n2: Raft<MemoryStorage> = new_test_raft(2, 10, 1, own s2)
         if tt.follower_compact != 0 {
             if n2.raft_log.storage->compact(tt.follower_compact).error != null {}
-            // NB: the state of n2 after this compaction isn't realistic because the
-            // commit index is still at 0. We do this to exercise a "doesn't happen"
-            // edge case behaviour, in case it still does happen in some other way.
         }
 
         try n2->step(new_message(1, 2, raftpb::MessageType.MsgHeartbeat))
@@ -4898,7 +4302,7 @@ test "TestFastLogRejection" {
         }
         testing::expect_eq(msgs[0].get_type(), raftpb::MessageType.MsgApp)
 
-        try n2->step(msgs[0])  // peer 2 step append fail
+        try n2->step(msgs[0])
         msgs = n2->read_messages()
         if msgs.len() != 1 {
             panic("#${i}: can't read 1 message from peer 2")
@@ -4914,7 +4318,7 @@ test "TestFastLogRejection" {
             panic("#${i}: hint log index ${msgs[0].get_reject_hint()}, want ${tt.reject_hint_index}")
         }
 
-        try n1->step(msgs[0])  // peer 1 step append fail
+        try n1->step(msgs[0])
         msgs = n1->read_messages()
         if (
             msgs[0].get_log_term() != tt.next_append_term
@@ -4944,7 +4348,6 @@ test "TestLogReplicationWithReorderedMessage" {
         new_test_memory_storage([with_peers([1, 2])]),
     )
 
-    // r1 sends 2 MsgApp messages to r2.
     must_append_entry(mut r1, [data_entry("somedata")])
     r1->send_append(2)
     let req1: raftpb::Message = expect_one_message(mut r1)
@@ -4952,16 +4355,12 @@ test "TestLogReplicationWithReorderedMessage" {
     r1->send_append(2)
     let req2: raftpb::Message = expect_one_message(mut r1)
 
-    // r2 receives the second MsgApp first due to reordering.
     if r2->step(req2).error != null {}
     let resp2: raftpb::Message = expect_one_message(mut r2)
-    // r2 rejects req2
     testing::expect(resp2.get_reject())
     testing::expect_eq(resp2.get_reject_hint(), 0)
     testing::expect_eq(resp2.get_index(), 2)
 
-    // r2 handles the first MsgApp and responses to r1.
-    // And r1 updates match index accordingly.
     if r2->step(req1).error != null {}
     var m: raftpb::Message = expect_one_message(mut r2)
     testing::expect(!m.get_reject())
@@ -4970,13 +4369,10 @@ test "TestLogReplicationWithReorderedMessage" {
     m = expect_one_message(mut r1)
     testing::expect_eq(r1.trk.progress.at(2).matched, 2)
 
-    // r1 observes a transient network issue to r2, hence transits to probe state.
     if r1->step(new_message(2, 1, raftpb::MessageType.MsgUnreachable)).error != null {}
     testing::expect_eq(r1.trk.progress.at(2).state, tracker::StateType.Probe)
 
-    // now r1 receives the delayed resp2.
     if r1->step(resp2).error != null {}
     m = expect_one_message(mut r1)
-    // r1 shall re-send MsgApp from match index even if resp2's reject hint is less than matching index.
     testing::expect_eq(m.get_index(), r1.trk.progress.at(2).matched)
 }

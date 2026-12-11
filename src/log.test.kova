@@ -17,8 +17,6 @@
 import std::testing
 import raft::raftpb
 
-// index is a helper type for generating slices of pb.Entry. The value of index
-// is the first entry index in the generated slices.
 struct Index {
     first: u64,
 }
@@ -27,8 +25,6 @@ fn from_index(i: u64) Index {
     return Index{ first: i }
 }
 
-// terms generates a slice of entries at indices [index, index+len(terms)), with
-// the given terms of each entry. Terms must be non-decreasing.
 fn (i: Index).terms(terms: []u64) List<raftpb::Entry> {
     var entries = List<raftpb::Entry>.new()
     for k, term in terms {
@@ -37,8 +33,6 @@ fn (i: Index).terms(terms: []u64) List<raftpb::Entry> {
     return entries
 }
 
-// termRange generates a slice of to-from entries, at consecutive indices
-// starting from i, and consecutive terms in [from, to).
 fn (i: Index).term_range(from: u64, to: u64) List<raftpb::Entry> {
     var entries = List<raftpb::Entry>.new()
     for term in from..<to {
@@ -62,18 +56,14 @@ struct FindConflictCase {
 test "TestFindConflict" {
     let previous_ents: List<raftpb::Entry> = from_index(1).terms([1, 2, 3])
     let tests: [11]FindConflictCase = [
-        // no conflict, empty ent
         FindConflictCase{ ents: List<raftpb::Entry>.new(), wconflict: 0 },
-        // no conflict
         FindConflictCase{ ents: from_index(1).terms([1, 2, 3]), wconflict: 0 },
         FindConflictCase{ ents: from_index(2).terms([2, 3]), wconflict: 0 },
         FindConflictCase{ ents: from_index(3).terms([3]), wconflict: 0 },
-        // no conflict, but has new entries
         FindConflictCase{ ents: from_index(1).terms([1, 2, 3, 4, 4]), wconflict: 4 },
         FindConflictCase{ ents: from_index(2).terms([2, 3, 4, 5]), wconflict: 4 },
         FindConflictCase{ ents: from_index(3).terms([3, 4, 4]), wconflict: 4 },
         FindConflictCase{ ents: from_index(4).terms([4, 4]), wconflict: 4 },
-        // conflicts with existing entries
         FindConflictCase{ ents: from_index(1).terms([4, 4]), wconflict: 1 },
         FindConflictCase{ ents: from_index(2).terms([1, 4, 4]), wconflict: 2 },
         FindConflictCase{ ents: from_index(3).terms([1, 2, 4, 4]), wconflict: 3 },
@@ -87,7 +77,6 @@ test "TestFindConflict" {
 }
 
 struct FindConflictByTermCase {
-    // ents[0] contains the (index, term) of the snapshot
     ents: List<raftpb::Entry>,
     index: u64,
     term: u64,
@@ -107,8 +96,7 @@ test "TestFindConflictByTerm" {
     let log1: List<raftpb::Entry> = from_index(0).terms([0, 2, 2, 5, 5, 5])
     let log10: List<raftpb::Entry> = from_index(10).terms([3, 3, 3, 4, 4, 4])
     let tests: [21]FindConflictByTermCase = [
-        // Log starts from index 1.
-        find_conflict_by_term_case(log1.clone(), 100, 2, 100),  // ErrUnavailable
+        find_conflict_by_term_case(log1.clone(), 100, 2, 100),
         find_conflict_by_term_case(log1.clone(), 5, 6, 5),
         find_conflict_by_term_case(log1.clone(), 5, 5, 5),
         find_conflict_by_term_case(log1.clone(), 5, 4, 2),
@@ -117,8 +105,7 @@ test "TestFindConflictByTerm" {
         find_conflict_by_term_case(log1.clone(), 1, 2, 1),
         find_conflict_by_term_case(log1.clone(), 1, 1, 0),
         find_conflict_by_term_case(log1.clone(), 0, 0, 0),
-        // Log with compacted entries.
-        find_conflict_by_term_case(log10.clone(), 30, 3, 30),  // ErrUnavailable
+        find_conflict_by_term_case(log10.clone(), 30, 3, 30),
         find_conflict_by_term_case(log10.clone(), 14, 9, 14),
         find_conflict_by_term_case(log10.clone(), 14, 4, 14),
         find_conflict_by_term_case(log10.clone(), 14, 3, 12),
@@ -127,9 +114,9 @@ test "TestFindConflictByTerm" {
         find_conflict_by_term_case(log10.clone(), 10, 5, 10),
         find_conflict_by_term_case(log10.clone(), 10, 3, 10),
         find_conflict_by_term_case(log10.clone(), 10, 2, 9),
-        find_conflict_by_term_case(log10.clone(), 9, 2, 9),  // ErrCompacted
-        find_conflict_by_term_case(log10.clone(), 4, 2, 4),  // ErrCompacted
-        find_conflict_by_term_case(log10.clone(), 0, 0, 0),  // ErrCompacted
+        find_conflict_by_term_case(log10.clone(), 9, 2, 9),
+        find_conflict_by_term_case(log10.clone(), 4, 2, 4),
+        find_conflict_by_term_case(log10.clone(), 0, 0, 0),
     ]
     for tt in tests {
         var logger = Logger.new()
@@ -166,15 +153,12 @@ test "TestIsUpToDate" {
     raft_log->append(from_index(1).terms([1, 2, 3]), mut logger)
     let last: u64 = raft_log.last_index()
     let tests: [9]IsUpToDateCase = [
-        // greater term, ignore lastIndex
         IsUpToDateCase{ last_index: last - 1, term: 4, w_up_to_date: true },
         IsUpToDateCase{ last_index: last, term: 4, w_up_to_date: true },
         IsUpToDateCase{ last_index: last + 1, term: 4, w_up_to_date: true },
-        // smaller term, ignore lastIndex
         IsUpToDateCase{ last_index: last - 1, term: 2, w_up_to_date: false },
         IsUpToDateCase{ last_index: last, term: 2, w_up_to_date: false },
         IsUpToDateCase{ last_index: last + 1, term: 2, w_up_to_date: false },
-        // equal term, equal or lager lastIndex wins
         IsUpToDateCase{ last_index: last - 1, term: 3, w_up_to_date: false },
         IsUpToDateCase{ last_index: last, term: 3, w_up_to_date: true },
         IsUpToDateCase{ last_index: last + 1, term: 3, w_up_to_date: true },
@@ -209,14 +193,12 @@ test "TestAppend" {
             wents: from_index(1).terms([1, 2, 2]),
             wunstable: 3,
         },
-        // conflicts with index 1
         AppendCase{
             ents: from_index(1).terms([2]),
             windex: 1,
             wents: from_index(1).terms([2]),
             wunstable: 1,
         },
-        // conflicts with index 2
         AppendCase{
             ents: from_index(2).terms([3, 3]),
             windex: 3,
@@ -268,9 +250,6 @@ const LASTTERM: u64 = 3
 const COMMIT: u64 = 1
 
 fn (tt: MaybeAppendCase).run() !StorageError {
-    // TODO(pav-kv): for now, we pick a high enough app.term so that it
-    // represents a valid append message. The maybeAppend currently ignores it,
-    // but it must check that the append does not regress the term.
     let app = LogSlice{ term: 100, prev: tt.prev, entries: tt.ents.clone() }
     if app.valid().error != null {
         panic("invalid log slice")
@@ -295,22 +274,8 @@ fn (tt: MaybeAppendCase).run() !StorageError {
     }
 }
 
-// TestLogMaybeAppend ensures:
-// If the given (index, term) matches with the existing log:
-//  1. If an existing entry conflicts with a new one (same index
-//     but different terms), delete the existing entry and all that
-//     follow it
-//     2.Append any new entries not already in the log
-//
-// If the given (index, term) does not match with the existing log:
-//
-//	return false
-//
-// Case 13 panics: TestLogMaybeAppend/13 below.
 test "TestLogMaybeAppend" {
-    // TODO(pav-kv): clean-up this test.
     let tests: [14]MaybeAppendCase = [
-        // not match: term is different
         maybe_append_case(
             LASTTERM - 1,
             LASTINDEX,
@@ -320,7 +285,6 @@ test "TestLogMaybeAppend" {
             false,
             COMMIT,
         ),
-        // not match: index out of bound
         maybe_append_case(
             LASTTERM,
             LASTINDEX + 1,
@@ -330,9 +294,7 @@ test "TestLogMaybeAppend" {
             false,
             COMMIT,
         ),
-        // match with the last existing entry
         maybe_append_case(LASTTERM, LASTINDEX, LASTINDEX, no_entries(), LASTINDEX, true, LASTINDEX),
-        // do not increase commit higher than lastnewi
         maybe_append_case(
             LASTTERM,
             LASTINDEX,
@@ -342,7 +304,6 @@ test "TestLogMaybeAppend" {
             true,
             LASTINDEX,
         ),
-        // commit up to the commit in the message
         maybe_append_case(
             LASTTERM,
             LASTINDEX,
@@ -352,9 +313,7 @@ test "TestLogMaybeAppend" {
             true,
             LASTINDEX - 1,
         ),
-        // commit do not decrease
         maybe_append_case(LASTTERM, LASTINDEX, 0, no_entries(), LASTINDEX, true, COMMIT),
-        // commit do not decrease
         maybe_append_case(0, 0, LASTINDEX, no_entries(), 0, true, COMMIT),
         maybe_append_case(
             LASTTERM,
@@ -374,7 +333,6 @@ test "TestLogMaybeAppend" {
             true,
             LASTINDEX + 1,
         ),
-        // do not increase commit higher than lastnewi
         maybe_append_case(
             LASTTERM,
             LASTINDEX,
@@ -393,7 +351,6 @@ test "TestLogMaybeAppend" {
             true,
             LASTINDEX + 2,
         ),
-        // match with the entry in the middle
         maybe_append_case(
             LASTTERM - 1,
             LASTINDEX - 1,
@@ -428,7 +385,6 @@ test "TestLogMaybeAppend" {
 }
 
 test "TestLogMaybeAppend/13" panics "entry 1 conflict with committed entry [committed(1)]" {
-    // conflict with existing committed entry
     try maybe_append_case(
         LASTTERM - 3,
         LASTINDEX - 3,
@@ -440,10 +396,7 @@ test "TestLogMaybeAppend/13" panics "entry 1 conflict with committed entry [comm
     ).run()
 }
 
-// TestCompactionSideEffects ensures that all the log related functionality works correctly after
-// a compaction.
 test "TestCompactionSideEffects" {
-    // Populate the log with 1000 entries; 750 in stable storage and 250 in unstable.
     let last_index: u64 = 1000
     let unstable_index: u64 = 750
     var logger = Logger.new()
@@ -456,7 +409,7 @@ test "TestCompactionSideEffects" {
     )
 
     testing::expect(raft_log->maybe_commit(raft_log.last_entry_id()))
-    raft_log->applied_to(raft_log.committed, 0)  // size
+    raft_log->applied_to(raft_log.committed, 0)
 
     let offset: u64 = 500
     try raft_log.storage->compact(offset)
@@ -485,7 +438,6 @@ test "TestCompactionSideEffects" {
     testing::expect_eq(ents.len(), 1)
 }
 
-// `&pb.Snapshot{Metadata: &pb.SnapshotMetadata{Index: new(index), Term: new(term)}}`, either unset.
 fn snapshot_at(index: ?u64, term: ?u64) raftpb::Snapshot {
     return raftpb::Snapshot{
         metadata: raftpb::SnapshotMetadata{
@@ -506,8 +458,6 @@ struct CommittedEntsCase {
     whas_next: bool,
 }
 
-// The log of TestHasNextCommittedEnts and TestNextCommittedEnts: a snapshot at
-// (index 3, term 1), entry 4 stable, entries 5 and 6 unstable, 5 committed.
 fn (tt: CommittedEntsCase).build_log(
     max_size: EntryEncodingSize,
 ) RaftLog<MemoryStorage>!StorageError {
@@ -521,8 +471,8 @@ fn (tt: CommittedEntsCase).build_log(
     raft_log->append(ents, mut logger)
     raft_log->stable_to(EntryId{ term: 1, index: 4 }, mut logger)
     raft_log->maybe_commit(EntryId{ term: 1, index: 5 })
-    raft_log->applied_to(tt.applied, 0)  // size
-    raft_log->accept_applying(tt.applying, 0, tt.allow_unstable)  // size
+    raft_log->applied_to(tt.applied, 0)
+    raft_log->accept_applying(tt.applying, 0, tt.allow_unstable)
     raft_log.applying_ents_paused = tt.paused
     if tt.snap {
         raft_log->restore(snapshot_at(4, 1), mut logger)
@@ -538,14 +488,12 @@ fn committed_ents_cases() [14]CommittedEntsCase {
         CommittedEntsCase{ applied: 4, applying: 4, allow_unstable: true, whas_next: true, .. },
         CommittedEntsCase{ applied: 4, applying: 5, allow_unstable: true, whas_next: false, .. },
         CommittedEntsCase{ applied: 5, applying: 5, allow_unstable: true, whas_next: false, .. },
-        // Don't allow unstable entries.
         CommittedEntsCase{ applied: 3, applying: 3, allow_unstable: false, whas_next: true, .. },
         CommittedEntsCase{ applied: 3, applying: 4, allow_unstable: false, whas_next: false, .. },
         CommittedEntsCase{ applied: 3, applying: 5, allow_unstable: false, whas_next: false, .. },
         CommittedEntsCase{ applied: 4, applying: 4, allow_unstable: false, whas_next: false, .. },
         CommittedEntsCase{ applied: 4, applying: 5, allow_unstable: false, whas_next: false, .. },
         CommittedEntsCase{ applied: 5, applying: 5, allow_unstable: false, whas_next: false, .. },
-        // Paused.
         CommittedEntsCase{
             applied: 3,
             applying: 3,
@@ -554,7 +502,6 @@ fn committed_ents_cases() [14]CommittedEntsCase {
             whas_next: false,
             ..
         },
-        // With snapshot.
         CommittedEntsCase{
             applied: 3,
             applying: 3,
@@ -575,7 +522,6 @@ test "TestHasNextCommittedEnts" {
 
 test "TestNextCommittedEnts" {
     let ents: List<raftpb::Entry> = from_index(4).terms([1, 1, 1])
-    // The cases of TestHasNextCommittedEnts, in order, with upstream's wents.
     let wents: [14]List<raftpb::Entry> = [
         ents[..<2].clone(),
         ents[1..<2].clone(),
@@ -583,16 +529,13 @@ test "TestNextCommittedEnts" {
         ents[1..<2].clone(),
         no_entries(),
         no_entries(),
-        // Don't allow unstable entries.
         ents[..<1].clone(),
         no_entries(),
         no_entries(),
         no_entries(),
         no_entries(),
         no_entries(),
-        // Paused.
         no_entries(),
-        // With snapshot.
         no_entries(),
     ]
     for i, tt in committed_ents_cases() {
@@ -620,7 +563,6 @@ test "TestAcceptApplying" {
         AcceptApplyingCase{ index: 5, allow_unstable: true, size: max_size - 1, wpaused: false },
         AcceptApplyingCase{ index: 5, allow_unstable: true, size: max_size, wpaused: true },
         AcceptApplyingCase{ index: 5, allow_unstable: true, size: max_size + 1, wpaused: true },
-        // Don't allow unstable entries.
         AcceptApplyingCase{ index: 3, allow_unstable: false, size: max_size - 1, wpaused: true },
         AcceptApplyingCase{ index: 3, allow_unstable: false, size: max_size, wpaused: true },
         AcceptApplyingCase{ index: 3, allow_unstable: false, size: max_size + 1, wpaused: true },
@@ -655,7 +597,6 @@ test "TestAppliedTo" {
     let max_size: EntryEncodingSize = 100
     let overshoot: EntryEncodingSize = 5
     let tests: [8]AppliedToCase = [
-        // Apply some of in-progress entries (applying = 5 below).
         AppliedToCase{ index: 4, size: overshoot - 1, wapplying_size: max_size + 1, wpaused: true },
         AppliedToCase{ index: 4, size: overshoot, wapplying_size: max_size, wpaused: true },
         AppliedToCase{
@@ -664,7 +605,6 @@ test "TestAppliedTo" {
             wapplying_size: max_size - 1,
             wpaused: false,
         },
-        // Apply all of in-progress entries.
         AppliedToCase{ index: 5, size: overshoot - 1, wapplying_size: max_size + 1, wpaused: true },
         AppliedToCase{ index: 5, size: overshoot, wapplying_size: max_size, wpaused: true },
         AppliedToCase{
@@ -673,10 +613,7 @@ test "TestAppliedTo" {
             wapplying_size: max_size - 1,
             wpaused: false,
         },
-        // Apply all of outstanding bytes.
         AppliedToCase{ index: 4, size: max_size + overshoot, wapplying_size: 0, wpaused: false },
-        // Apply more than outstanding bytes.
-        // Incorrect accounting doesn't underflow applyingSize.
         AppliedToCase{
             index: 4,
             size: max_size + overshoot + 1,
@@ -692,7 +629,7 @@ test "TestAppliedTo" {
             whas_next: false,
             ..
         }.build_log(max_size)
-        raft_log->accept_applying(5, max_size + overshoot, false)  // allowUnstable
+        raft_log->accept_applying(5, max_size + overshoot, false)
 
         raft_log->applied_to(tt.index, tt.size)
         testing::expect_eq(raft_log.applied, tt.index)
@@ -702,18 +639,14 @@ test "TestAppliedTo" {
     }
 }
 
-// TestNextUnstableEnts ensures unstableEntries returns the unstable part of the
-// entries correctly.
 test "TestNextUnstableEnts" {
     let previous_ents: List<raftpb::Entry> = from_index(1).terms([1, 2])
     for unstable in [u64(3), 1] {
         let wents: List<raftpb::Entry> = previous_ents[usize(unstable - 1)..].clone()
         var logger = Logger.new()
-        // append stable entries to storage
         var storage = MemoryStorage.new()
         try storage->append(previous_ents[..<usize(unstable - 1)])
 
-        // append unstable entries to raftlog
         var raft_log: RaftLog<MemoryStorage> = new_log(own storage)
         raft_log->append(previous_ents[usize(unstable - 1)..], mut logger)
 
@@ -739,24 +672,17 @@ fn commit_to(commit: u64) u64 {
     return raft_log.committed
 }
 
-// Case 2 panics: TestCommitTo/2 below.
 test "TestCommitTo" {
     testing::expect_eq(commit_to(3), 3)
-    testing::expect_eq(commit_to(1), 2)  // never decrease
+    testing::expect_eq(commit_to(1), 2)
 }
 
 test "TestCommitTo/2" panics "tocommit(4) is out of range [lastIndex(3)]. Was the raft log corrupted, truncated, or lost?" {
-    commit_to(4)  // commit out of range -> panic
+    commit_to(4)
 }
 
 test "TestStableTo" {
-    // stablei, stablet, wunstable
-    let tests: [4][3]u64 = [
-        [1, 1, 2],
-        [2, 2, 3],
-        [2, 1, 1],  // bad term
-        [3, 1, 1],  // bad index
-    ]
+    let tests: [4][3]u64 = [[1, 1, 2], [2, 2, 3], [2, 1, 1], [3, 1, 1]]
     for tt in tests {
         var logger = Logger.new()
         var raft_log: RaftLog<MemoryStorage> = new_log(MemoryStorage.new())
@@ -872,9 +798,9 @@ fn (tt: CompactionCase).run() !StorageError {
     var storage = MemoryStorage.new()
     try storage->append(from_index(1).term_range(1, tt.last_index + 1))
     var raft_log: RaftLog<MemoryStorage> = new_log(own storage)
-    raft_log->maybe_commit(EntryId{ term: 0, index: tt.last_index })  // TODO(pav-kv): this is a no-op
+    raft_log->maybe_commit(EntryId{ term: 0, index: tt.last_index })
 
-    raft_log->applied_to(raft_log.committed, 0)  // size
+    raft_log->applied_to(raft_log.committed, 0)
     for j, compact in tt.compact {
         let r: !StorageError = raft_log.storage->compact(compact)
         if r.error != null {
@@ -885,8 +811,6 @@ fn (tt: CompactionCase).run() !StorageError {
     }
 }
 
-// TestCompaction ensures that the number of log entries is correct after compactions.
-// Case 0 panics: TestCompaction/0 below.
 test "TestCompaction" {
     let tests: [2]CompactionCase = [
         CompactionCase{
@@ -895,7 +819,6 @@ test "TestCompaction" {
             wleft: List<usize>.from([700, 500, 200, 100]),
             wallow: true,
         },
-        // out of lower bound
         CompactionCase{
             last_index: 1000,
             compact: List<u64>.from([300, 299]),
@@ -909,7 +832,6 @@ test "TestCompaction" {
 }
 
 test "TestCompaction/0" panics "compact 1001 is out of bound lastindex(1000)" {
-    // out of upper bound
     try CompactionCase{
         last_index: 1000,
         compact: List<u64>.from([1001]),
@@ -956,7 +878,6 @@ struct IsOutOfBoundsCase {
     w_err_compacted: bool,
 }
 
-// Cases 6 and 7 panic: TestIsOutOfBounds/6 and /7 below.
 test "TestIsOutOfBounds" {
     let l: RaftLog<MemoryStorage> = try out_of_bounds_log()
     let first: u64 = OUT_OF_BOUNDS_OFFSET + 1
@@ -1036,14 +957,10 @@ test "TestTermWithUnstableSnapshot" {
     l->restore(snapshot_at(unstablesnapi, 1), mut logger)
 
     let tests: [5]TermCase = [
-        // cannot get term from storage
         TermCase{ idx: storagesnapi, err: StorageError.Compacted, .. },
-        // cannot get term from the gap between storage ents and unstable snapshot
         TermCase{ idx: storagesnapi + 1, err: StorageError.Compacted, .. },
         TermCase{ idx: unstablesnapi - 1, err: StorageError.Compacted, .. },
-        // get term from unstable snapshot index
         TermCase{ idx: unstablesnapi, term: 1, .. },
-        // the log beyond the unstable snapshot is empty
         TermCase{ idx: unstablesnapi + 1, err: StorageError.Unavailable, .. },
     ]
     for tt in tests {
@@ -1051,8 +968,6 @@ test "TestTermWithUnstableSnapshot" {
     }
 }
 
-// The log of TestSlice and TestScan: a snapshot at offset, entries
-// (offset, half) in storage, [half, last) unstable, entry i at term i.
 fn split_log(offset: u64, half: u64, last: u64) RaftLog<MemoryStorage>!StorageError {
     var logger = Logger.new()
     var storage = MemoryStorage.new()
@@ -1081,7 +996,6 @@ fn slice_case(lo: u64, hi: u64, lim: u64, w: own List<raftpb::Entry>) SliceCase 
 const SLICE_OFFSET: u64 = 100
 const SLICE_NUM: u64 = 100
 
-// Cases 2 and 3 panic: TestSlice/#02 and /#03 below.
 test "TestSlice" {
     let offset: u64 = SLICE_OFFSET
     let num: u64 = SLICE_NUM
@@ -1093,10 +1007,8 @@ test "TestSlice" {
     let l: RaftLog<MemoryStorage> = try split_log(offset, half, last)
 
     let tests: [32]SliceCase = [
-        // ErrCompacted.
         slice_case(offset - 1, offset + 1, NO_LIMIT, no_entries()),
         slice_case(offset, offset + 1, NO_LIMIT, no_entries()),
-        // No limit.
         slice_case(offset + 1, offset + 1, NO_LIMIT, no_entries()),
         slice_case(offset + 1, half - 1, NO_LIMIT, entries_in(offset + 1, half - 1)),
         slice_case(offset + 1, half, NO_LIMIT, entries_in(offset + 1, half)),
@@ -1108,31 +1020,24 @@ test "TestSlice" {
         slice_case(half, half + 1, NO_LIMIT, entries_in(half, half + 1)),
         slice_case(half, last, NO_LIMIT, entries_in(half, last)),
         slice_case(last - 1, last, NO_LIMIT, entries_in(last - 1, last)),
-        // At least one entry is always returned.
         slice_case(offset + 1, last, 0, entries_in(offset + 1, offset + 2)),
         slice_case(half - 1, half + 1, 0, entries_in(half - 1, half)),
         slice_case(half, last, 0, entries_in(half, half + 1)),
         slice_case(half + 1, last, 0, entries_in(half + 1, half + 2)),
-        // Low limit.
         slice_case(offset + 1, last, size - 1, entries_in(offset + 1, offset + 2)),
         slice_case(half - 1, half + 1, size - 1, entries_in(half - 1, half)),
         slice_case(half, last, size - 1, entries_in(half, half + 1)),
-        // Just enough for one limit.
         slice_case(offset + 1, last, size, entries_in(offset + 1, offset + 2)),
         slice_case(half - 1, half + 1, size, entries_in(half - 1, half)),
         slice_case(half, last, size, entries_in(half, half + 1)),
-        // Not enough for two limit.
         slice_case(offset + 1, last, size + 1, entries_in(offset + 1, offset + 2)),
         slice_case(half - 1, half + 1, size + 1, entries_in(half - 1, half)),
         slice_case(half, last, size + 1, entries_in(half, half + 1)),
-        // Enough for two limit.
         slice_case(offset + 1, last, size * 2, entries_in(offset + 1, offset + 3)),
         slice_case(half - 2, half + 1, size * 2, entries_in(half - 2, half)),
         slice_case(half - 1, half + 1, size * 2, entries_in(half - 1, half + 1)),
         slice_case(half, last, size * 2, entries_in(half, half + 2)),
-        // Not enough for three.
         slice_case(half - 2, half + 1, size * 3 - 1, entries_in(half - 2, half)),
-        // Enough for three.
         slice_case(half - 1, half + 2, size * 3, entries_in(half - 1, half + 2)),
     ]
     for tt in tests {
@@ -1151,7 +1056,6 @@ test "TestSlice" {
 test "TestSlice/#02" panics "invalid slice 150 > 149" {
     let half: u64 = SLICE_OFFSET + SLICE_NUM / 2
     let l: RaftLog<MemoryStorage> = try split_log(SLICE_OFFSET, half, SLICE_OFFSET + SLICE_NUM)
-    // lo and hi inversion
     let g: List<raftpb::Entry> = try l.slice(half, half - 1, NO_LIMIT)
     testing::expect_eq(g.len(), 0)
 }
@@ -1159,7 +1063,6 @@ test "TestSlice/#02" panics "invalid slice 150 > 149" {
 test "TestSlice/#03" panics "slice[200,201) out of bound [101,199]" {
     let last: u64 = SLICE_OFFSET + SLICE_NUM
     let l: RaftLog<MemoryStorage> = try split_log(SLICE_OFFSET, SLICE_OFFSET + SLICE_NUM / 2, last)
-    // hi is out of bounds
     let g: List<raftpb::Entry> = try l.slice(last, last + 1, NO_LIMIT)
     testing::expect_eq(g.len(), 0)
 }
@@ -1173,7 +1076,6 @@ test "TestScan" {
 
     let l: RaftLog<MemoryStorage> = try split_log(offset, half, last)
 
-    // Test that scan() returns the same entries as slice(), on all inputs.
     for page_size in [0, 1, 10, 100, entry_size, entry_size + 1] {
         for lo in (offset + 1)..<last {
             for hi in lo..=last {
@@ -1190,7 +1092,6 @@ test "TestScan" {
         }
     }
 
-    // Test that leaving the loop stops the scan.
     var iters: usize = 0
     for _ in l.scan(offset + 1, half, 0) {
         iters += 1
@@ -1200,16 +1101,12 @@ test "TestScan" {
     }
     testing::expect_eq(iters, 2)
 
-    // Test that we max out the limit, and not just always return a single entry.
-    // NB: this test works only because the requested range length is even.
     for ents in l.scan(offset + 1, offset + 11, entry_size * 2) {
         testing::expect_eq(ents.len(), 2)
         testing::expect_eq(ents_size(ents), entry_size * 2)
     }
 }
 
-// Not upstream: the accessors raft.go and rawnode.go use, which upstream tests
-// only through them.
 test "raft log: unstable entries and snapshot in progress" {
     var logger = Logger.new()
     var l: RaftLog<MemoryStorage> = new_log(MemoryStorage.new())
@@ -1234,7 +1131,7 @@ test "raft log: unstable entries and snapshot in progress" {
     testing::expect_eq(l.next_unstable_snapshot(), null)
     testing::expect(l.has_next_or_in_progress_snapshot())
 
-    l->stable_snap_to(4)  // not the snapshot's index: kept
+    l->stable_snap_to(4)
     testing::expect(l.has_next_or_in_progress_snapshot())
     l->stable_snap_to(5)
     testing::expect(!l.has_next_or_in_progress_snapshot())

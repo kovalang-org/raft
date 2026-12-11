@@ -14,14 +14,9 @@
 //
 // Ported to Kova from etcd-io/raft node_test.go; modified.
 
-// The cases of node_test.go that test raft or RawNode behaviour, a RawNode in
-// place of the Node (not ported): its Ready/Advance loop driven by the test.
-
 import std::testing
 import raft::raftpb
 
-// Drives a RawNode that just campaigned until it is the leader, appending each
-// Ready's entries to its storage (`for { rd := <-n.Ready() … }`).
 fn campaign_until_leader(rn: mut RawNode<MemoryStorage>) {
     testing::expect_eq(rn->campaign().error, null)
     for {
@@ -35,12 +30,10 @@ fn campaign_until_leader(rn: mut RawNode<MemoryStorage>) {
     }
 }
 
-// TestNodePropose ensures that node.Propose sends the given proposal to the underlying raft.
 test "TestNodePropose" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
     campaign_until_leader(mut rn)
-    // change the step function to appendStep once this raft is leader
     rn.raft.step_fn = append_step
     if rn->propose("somedata").error != null {}
 
@@ -50,8 +43,6 @@ test "TestNodePropose" {
     testing::expect_eq(msgs[0].entries[0].get_data().clone(), List<u8>.from("somedata"))
 }
 
-// TestDisableProposalForwarding ensures that proposals are not forwarded to
-// the leader when DisableProposalForwarding is true.
 test "TestDisableProposalForwarding" {
     let r1: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -81,31 +72,23 @@ test "TestDisableProposalForwarding" {
         ]),
     )
 
-    // elect r1 as leader
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    // send proposal to r2(follower) where DisableProposalForwarding is false
     if nt->raft_mut(2)->step(new_prop(2, 2, "testdata")).error != null {}
 
-    // verify r2(follower) does forward the proposal when DisableProposalForwarding is false
     testing::expect_eq(nt.raft(2).msgs.len(), 1)
 
-    // send proposal to r3(follower) where DisableProposalForwarding is true
     if nt->raft_mut(3)->step(new_prop(3, 3, "testdata")).error != null {}
 
-    // verify r3(follower) does not forward the proposal when DisableProposalForwarding is true
     testing::expect_eq(nt.raft(3).msgs.len(), 0)
 }
 
-// A MsgReadIndex carrying one entry with the given data, its term unset.
 fn new_read_index(from: u64, to: u64, data: String) raftpb::Message {
     var m: raftpb::Message = new_message(from, to, raftpb::MessageType.MsgReadIndex)
     m.entries->push(data_entry(data))
     return m
 }
 
-// TestNodeReadIndexToOldLeader ensures that raftpb.MsgReadIndex to old leader
-// gets forwarded to the new leader and 'send' method does not attach its term.
 test "TestNodeReadIndexToOldLeader" {
     let r1: Raft<MemoryStorage> = new_test_raft(
         1,
@@ -134,45 +117,34 @@ test "TestNodeReadIndexToOldLeader" {
         ]),
     )
 
-    // elect r1 as leader
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    // send readindex request to r2(follower)
     if nt->raft_mut(2)->step(new_read_index(2, 2, "testdata")).error != null {}
 
-    // verify r2(follower) forwards this message to r1(leader) with term not set
     testing::expect_eq(nt.raft(2).msgs.len(), 1)
     let read_indx_msg1: raftpb::Message = new_read_index(2, 1, "testdata")
     testing::expect_eq(nt.raft(2).msgs[0], read_indx_msg1)
 
-    // send readindex request to r3(follower)
     if nt->raft_mut(3)->step(new_read_index(3, 3, "testdata")).error != null {}
 
-    // verify r3(follower) forwards this message to r1(leader) with term not set as well.
     testing::expect_eq(nt.raft(3).msgs.len(), 1)
     let read_indx_msg2: raftpb::Message = new_read_index(3, 1, "testdata")
     testing::expect_eq(nt.raft(3).msgs[0], read_indx_msg2)
 
-    // now elect r3 as leader
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    // let r1 steps the two messages previously we got from r2, r3
     if nt->raft_mut(1)->step(read_indx_msg1).error != null {}
     if nt->raft_mut(1)->step(read_indx_msg2).error != null {}
 
-    // verify r1(follower) forwards these messages again to r3(new leader)
     testing::expect_eq(nt.raft(1).msgs.len(), 2)
     testing::expect_eq(nt.raft(1).msgs[0], new_read_index(2, 3, "testdata"))
     testing::expect_eq(nt.raft(1).msgs[1], new_read_index(3, 3, "testdata"))
 }
 
-// TestNodeProposeConfig ensures that node.ProposeConfChange sends the given configuration proposal
-// to the underlying raft.
 test "TestNodeProposeConfig" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
     campaign_until_leader(mut rn)
-    // change the step function to appendStep once this raft is leader
     rn.raft.step_fn = append_step
     let cc = raftpb::ConfChange{ type: raftpb::ConfChangeType.AddNode, node_id: 1, .. }
     let ccdata: List<u8> = cc.marshal()
@@ -184,8 +156,6 @@ test "TestNodeProposeConfig" {
     testing::expect_eq(msgs[0].entries[0].get_data().clone(), ccdata)
 }
 
-// TestNodeProposeWaitDropped's dropStep: drops the proposal of "test_dropping",
-// records every other message (on the node's own outbox, as append_step).
 fn drop_step(r: mut Raft<MemoryStorage>, m: raftpb::Message) !StepError {
     if m.get_type() == raftpb::MessageType.MsgProp {
         for e in m.entries {
@@ -201,15 +171,11 @@ test "TestNodeProposeWaitDropped" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
     campaign_until_leader(mut rn)
-    // change the step function to dropStep once this raft is leader
     rn.raft.step_fn = drop_step
-    // the proposal's error is the step's
     testing::expect_eq(rn->propose("test_dropping").error, StepError.ProposalDropped)
     testing::expect_eq(rn.raft.msgs.len(), 0)
 }
 
-// TestNodeTick ensures that node.Tick() will increase the
-// elapsed of the underlying raft state machine.
 test "TestNodeTick" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
@@ -232,7 +198,6 @@ test "TestSoftStateEqual" {
 }
 
 test "TestIsHardStateEqual" {
-    // Go's nil: an unset HardState.
     let empty = raftpb::HardState{ .. }
     let tests: [_]raftpb::HardState = [
         empty,
@@ -264,13 +229,11 @@ test "TestNodeProposeAddLearnerNode" {
             let state: raftpb::ConfState = rn->apply_conf_change(
                 raftpb::ConfChangeI.V1{ cc: applied_cc },
             )
-            // apply conf change should return new added learner
             testing::expect(
                 state.learners.len() > 0
                 && state.learners[0] == applied_cc.get_node_id()
                 && applied_cc.get_node_id() == 2,
             )
-            // add learner should not change the nodes
             testing::expect_eq(state.voters.len(), 1)
             applied = true
         }
@@ -282,9 +245,6 @@ fn max_size_per_msg_2048(c: mut Config<MemoryStorage>) {
     c.max_size_per_msg = 2048
 }
 
-// Network.send, checking each MsgApp as TestAppendPagination's msgHook does:
-// never over max_size_per_msg; true if one was over half of it (the hook's
-// captured seenFullMessage, which a stored function can't set).
 fn (nw: mut Network)->send_paginated(msgs: []raftpb::Message, max_size_per_msg: usize) bool {
     var seen_full_message = false
     var queue: List<raftpb::Message> = msgs.clone()
@@ -294,7 +254,6 @@ fn (nw: mut Network)->send_paginated(msgs: []raftpb::Message, max_size_per_msg: 
             for e in m.entries {
                 size += e.get_data().len()
             }
-            // sent MsgApp that is too large
             testing::expect(size <= max_size_per_msg)
             if size > max_size_per_msg / 2 {
                 seen_full_message = true
@@ -316,8 +275,6 @@ test "TestAppendPagination" {
         List<?StateMachine>.from([null, null, null]),
     )
 
-    // Inspect all messages to see that we never exceed the limit, but
-    // we do see messages of larger than half the limit.
     var seen_full_message = false
 
     seen_full_message = (
@@ -325,8 +282,6 @@ test "TestAppendPagination" {
         || seen_full_message
     )
 
-    // Partition the network while we make our proposals. This forces
-    // the entries to be batched into larger messages.
     n->isolate(1)
     let blob: String = "a".repeat(1000)
     for _ in 0..<5 {
@@ -336,13 +291,10 @@ test "TestAppendPagination" {
     }
     n->recover()
 
-    // After the partition recovers, tick the clock to wake everything
-    // back up and send the messages.
     seen_full_message = (
         n->send_paginated([new_message(1, 1, raftpb::MessageType.MsgBeat)], max_size_per_msg)
         || seen_full_message
     )
-    // didn't see any messages more than half the max size; something is wrong with this test
     testing::expect(seen_full_message)
 }
 
@@ -353,15 +305,12 @@ test "TestCommitPagination" {
     var rn = RawNode<MemoryStorage>.new(own cfg)
     if rn->campaign().error != null {}
 
-    // Persist vote.
     var rd: Ready = rn->ready()
     append_to_storage(mut rn, rd.entries)
     rn->advance()
-    // Append empty entry.
     rd = rn->ready()
     append_to_storage(mut rn, rd.entries)
     rn->advance()
-    // Apply empty entry.
     rd = rn->ready()
     testing::expect_eq(rd.committed_entries.len(), 1)
 
@@ -373,14 +322,12 @@ test "TestCommitPagination" {
         testing::expect_eq(rn->propose(data).error, null)
     }
 
-    // First the three proposals have to be appended.
     rd = rn->ready()
     testing::expect_eq(rd.entries.len(), 3)
 
     append_to_storage(mut rn, rd.entries)
     rn->advance()
 
-    // The 3 proposals will commit in two batches.
     rd = rn->ready()
     testing::expect_eq(rd.committed_entries.len(), 2)
 
@@ -393,10 +340,6 @@ test "TestCommitPagination" {
     rn->advance()
 }
 
-// Handles one Ready of an async-storage-writes RawNode: appends what the
-// MsgStorageAppend carries and steps its responses; a MsgStorageApply must
-// carry one entry and one response, which is stepped (`apply`) or returned for
-// the test to step later. TestCommitPaginationWithAsyncStorageWrites' switch.
 fn handle_async_ready(
     rn: mut RawNode<MemoryStorage>,
     rd: Ready,
@@ -434,50 +377,39 @@ test "TestCommitPaginationWithAsyncStorageWrites" {
     var rn = RawNode<MemoryStorage>.new(own cfg)
     if rn->campaign().error != null {}
 
-    // Persist vote.
     var rd: Ready = rn->ready()
     testing::expect_eq(rd.messages.len(), 1)
     testing::expect_eq(rd.messages[0].get_type(), raftpb::MessageType.MsgStorageAppend)
     handle_async_ready(mut rn, rd, true)
-    // Append empty entry.
     rd = rn->ready()
     testing::expect_eq(rd.messages.len(), 1)
     testing::expect_eq(rd.messages[0].get_type(), raftpb::MessageType.MsgStorageAppend)
     handle_async_ready(mut rn, rd, true)
-    // Apply empty entry.
     rd = rn->ready()
     testing::expect_eq(rd.messages.len(), 2)
     handle_async_ready(mut rn, rd, true)
 
-    // Propose first entry.
     let data = List<u8>.from("a".repeat(1024))
     testing::expect_eq(rn->propose(data).error, null)
 
-    // Append first entry.
     rd = rn->ready()
     testing::expect_eq(rd.messages.len(), 1)
     testing::expect_eq(rd.messages[0].get_type(), raftpb::MessageType.MsgStorageAppend)
     testing::expect_eq(rd.messages[0].entries.len(), 1)
     handle_async_ready(mut rn, rd, true)
 
-    // Propose second entry.
     testing::expect_eq(rn->propose(data).error, null)
 
-    // Append second entry. Don't apply first entry yet.
     rd = rn->ready()
     testing::expect_eq(rd.messages.len(), 2)
     var apply_resps: List<raftpb::Message> = handle_async_ready(mut rn, rd, false)
 
-    // Propose third entry.
     testing::expect_eq(rn->propose(data).error, null)
 
-    // Append third entry. Don't apply second entry yet.
     rd = rn->ready()
     testing::expect_eq(rd.messages.len(), 2)
     apply_resps->append(handle_async_ready(mut rn, rd, false))
 
-    // Third entry should not be returned to be applied until first entry's
-    // application is acknowledged.
     for rn.has_ready() {
         rd = rn->ready()
         for m in rd.messages {
@@ -485,24 +417,19 @@ test "TestCommitPaginationWithAsyncStorageWrites" {
         }
     }
 
-    // Acknowledged first entry application.
     testing::expect_eq(rn->step(apply_resps->remove_at(0)).error, null)
 
-    // Third entry now returned for application.
     rd = rn->ready()
     testing::expect_eq(rd.messages.len(), 1)
     testing::expect_eq(rd.messages[0].get_type(), raftpb::MessageType.MsgStorageApply)
     testing::expect_eq(rd.messages[0].entries.len(), 1)
     apply_resps->push(rd.messages[0].responses[0].clone())
 
-    // Acknowledged second and third entry application.
     for resp in apply_resps {
         testing::expect_eq(rn->step(resp).error, null)
     }
 }
 
-// A MemoryStorage whose Entries ignores the size limit (Go embeds
-// *MemoryStorage and overrides Entries; here the rest delegates to it).
 struct IgnoreSizeHintMemStorage implements Storage {
     ms: MemoryStorage,
 }
@@ -535,12 +462,6 @@ fn (s: IgnoreSizeHintMemStorage).snapshot() raftpb::Snapshot!StorageError {
     return try s.ms.snapshot()
 }
 
-// The setup TestNodeCommitPaginationAfterRestart and
-// TestRawNodeCommitPaginationAfterRestart share: a persisted HardState
-// committing index 10, entries 1 to 10, and a MaxSizePerMsg that would suggest
-// to Raft that the last committed entry should not be included in the initial
-// rd.CommittedEntries. However, our storage will ignore this and *will* return
-// it (which is how the Commit index ended up being 10 initially).
 fn commit_pagination_after_restart_config() Config<IgnoreSizeHintMemStorage> {
     var s = IgnoreSizeHintMemStorage{ ms: new_test_memory_storage([with_peers([1])]) }
     s.ms.hard_state = raftpb::HardState{ term: 1, vote: 1, commit: 10 }
@@ -569,22 +490,6 @@ fn commit_pagination_after_restart_config() Config<IgnoreSizeHintMemStorage> {
     }
 }
 
-// TestNodeCommitPaginationAfterRestart regression tests a scenario in which the
-// Storage's Entries size limitation is slightly more permissive than Raft's
-// internal one. The original bug was the following:
-//
-//   - node learns that index 11 (or 100, doesn't matter) is committed
-//   - nextCommittedEnts returns index 1..10 in CommittedEntries due to size limiting.
-//     However, index 10 already exceeds maxBytes, due to a user-provided impl of Entries.
-//   - Commit index gets bumped to 10
-//   - the node persists the HardState, but crashes before applying the entries
-//   - upon restart, the storage returns the same entries, but `slice` takes a different code path
-//     (since it is now called with an upper bound of 10) and removes the last entry.
-//   - Raft emits a HardState with a regressing commit index.
-//
-// A simpler version of this test would have the storage return a lot less entries than dictated
-// by maxSize (for example, exactly one entry) after the restart, resulting in a larger regression.
-// This wouldn't need to exploit anything about Raft-internal code paths to fail.
 test "TestNodeCommitPaginationAfterRestart" {
     var rn = RawNode<IgnoreSizeHintMemStorage>.new(commit_pagination_after_restart_config())
     let persisted_commit: u64 = 10

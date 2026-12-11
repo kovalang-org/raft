@@ -23,7 +23,6 @@ struct EntryIdCase {
 }
 
 test "TestEntryID" {
-    // Some obvious checks first.
     testing::expect_eq(EntryId{ term: 5, index: 10 }, EntryId{ term: 5, index: 10 })
     testing::expect(EntryId{ term: 4, index: 10 } != EntryId{ term: 5, index: 10 })
     testing::expect(EntryId{ term: 5, index: 9 } != EntryId{ term: 5, index: 10 })
@@ -73,18 +72,14 @@ fn log_slice_case(
 test "TestLogSlice" {
     let none: EntryId = id_at(0, 0)
     let tests: [19]LogSliceCase = [
-        // Empty "dummy" slice, starting at (0, 0) origin of the log.
         log_slice_case(0, none, List<raftpb::Entry>.new(), false, id_at(0, 0)),
-        // Empty slice with a given prev ID. Valid only if term >= prev.term.
         log_slice_case(0, id_at(123, 10), List<raftpb::Entry>.new(), true, none),
         log_slice_case(9, id_at(123, 10), List<raftpb::Entry>.new(), true, none),
         log_slice_case(10, id_at(123, 10), List<raftpb::Entry>.new(), false, id_at(123, 10)),
         log_slice_case(11, id_at(123, 10), List<raftpb::Entry>.new(), false, id_at(123, 10)),
-        // A single entry.
         log_slice_case(0, none, List<raftpb::Entry>.from([entry_at(1, 1)]), true, none),
         log_slice_case(1, none, List<raftpb::Entry>.from([entry_at(1, 1)]), false, id_at(1, 1)),
         log_slice_case(2, none, List<raftpb::Entry>.from([entry_at(1, 1)]), false, id_at(1, 1)),
-        // Multiple entries.
         log_slice_case(
             2,
             none,
@@ -106,7 +101,6 @@ test "TestLogSlice" {
             false,
             id_at(4, 2),
         ),
-        // First entry inconsistent with prev.
         log_slice_case(10, id_at(123, 5), List<raftpb::Entry>.from([entry_at(111, 5)]), true, none),
         log_slice_case(10, id_at(123, 5), List<raftpb::Entry>.from([entry_at(124, 4)]), true, none),
         log_slice_case(10, id_at(123, 5), List<raftpb::Entry>.from([entry_at(234, 6)]), true, none),
@@ -117,7 +111,6 @@ test "TestLogSlice" {
             false,
             id_at(124, 6),
         ),
-        // Inconsistent entries.
         log_slice_case(
             10,
             id_at(12, 2),

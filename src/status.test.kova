@@ -1,6 +1,5 @@
 import std::testing
 
-// Not upstream: Go has no status test; this checks the text against MarshalJSON's format.
 test "Status prints as upstream's MarshalJSON" {
     var r: Raft<MemoryStorage> = new_test_raft(
         1,

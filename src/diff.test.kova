@@ -16,7 +16,6 @@
 
 import raft::datadriven
 
-// diffu returns a unified diff of a and b, empty when they are equal.
 fn diffu(a: String, b: String) String {
     if a == b {
         return ""

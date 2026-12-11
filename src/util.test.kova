@@ -57,7 +57,6 @@ test "TestDescribeSnapshot" {
         "Index:5 Term:2 ConfState:Voters:[1 2] VotersOutgoing:[1 3] Learners:[4] LearnersNext:[3] AutoLeave:true",
     )
 
-    // A Snapshot is described as an empty one when it has an empty Metadata or ConfState.
     let empty: String = "Index:0 Term:0 ConfState:Voters:[] VotersOutgoing:[] Learners:[] LearnersNext:[] AutoLeave:false"
     testing::expect_eq(describe_snapshot(raftpb::Snapshot.new()), empty)
     testing::expect_eq(
@@ -92,10 +91,8 @@ test "TestLimitSize" {
         raftpb::Entry{ term: 6, index: 6, .. },
     ])
     let tests: [6]LimitSizeCase = [
-        LimitSizeCase{ max_size: u64.MAX, want: ents.clone() },  // all entries are returned
-        // Even if maxSize is zero, the first entry should be returned.
+        LimitSizeCase{ max_size: u64.MAX, want: ents.clone() },
         LimitSizeCase{ max_size: 0, want: ents[..<1].clone() },
-        // Limit to 2.
         LimitSizeCase{ max_size: ents[0].size() + ents[1].size(), want: ents[..<2].clone() },
         LimitSizeCase{
             max_size: ents[0].size() + ents[1].size() + ents[2].size() / 2,
@@ -105,7 +102,6 @@ test "TestLimitSize" {
             max_size: ents[0].size() + ents[1].size() + ents[2].size() - 1,
             want: ents[..<2].clone(),
         },
-        // All.
         LimitSizeCase{
             max_size: ents[0].size() + ents[1].size() + ents[2].size(),
             want: ents.clone(),
@@ -190,16 +186,10 @@ test "TestIsResponseMsg" {
     }
 }
 
-// TestPayloadSizeOfEmptyEntry ensures that payloadSize of empty entry is always zero.
-// This property is important because new leaders append an empty entry to their log,
-// and we don't want this to count towards the uncommitted log quota.
 test "TestPayloadSizeOfEmptyEntry" {
     let e = raftpb::Entry{ data: null, .. }
     testing::expect_eq(payload_size(e), 0)
 }
-
-// The tests below are the port's own: shapes the scenario files print that upstream's
-// unit tests don't cover, with the expected text taken from those files.
 
 fn msg(from: u64, to: u64, t: raftpb::MessageType, term: u64) raftpb::Message {
     var m = raftpb::Message.new()
@@ -223,7 +213,6 @@ test "describe message: targets, reject, commit, vote, entries and responses" {
         "1->3 MsgVoteResp Term:2 Log:0/0 Rejected (Hint: 0)",
     )
 
-    // probe_and_replicate.txt
     var app: raftpb::Message = msg(1, 2, raftpb::MessageType.MsgApp, 8)
     app.log_term = 6
     app.index = 19
@@ -237,7 +226,6 @@ test "describe message: targets, reject, commit, vote, entries and responses" {
         ]
         """)
 
-    // async_storage_writes.txt
     var append: raftpb::Message = msg(
         1,
         LOCAL_APPEND_THREAD,
@@ -269,7 +257,6 @@ test "describe message: targets, reject, commit, vote, entries and responses" {
         ]
         """)
 
-    // A nested response with several entries indents them under it; ids print in hex.
     var outer: raftpb::Message = msg(NONE, 26, raftpb::MessageType.MsgStorageAppend, 0)
     var inner: raftpb::Message = msg(1, 2, raftpb::MessageType.MsgApp, 1)
     inner.entries->push(entry(1, 1, "a"))
@@ -285,8 +272,6 @@ test "describe message: targets, reject, commit, vote, entries and responses" {
         """)
 }
 
-// Every field at once, nested two deep; the expected text is Go's DescribeMessage and
-// DescribeReady of the same values.
 test "describe message and ready: every field, nested" {
     var snap = raftpb::Snapshot.new()
     snap.metadata.index = 7
@@ -364,17 +349,11 @@ struct ConfChangeEntryCase {
     v2: String,
 }
 
-// Conf-change entries are decoded to describe them; the expected text is Go's DescribeEntry
-// of the same bytes, read as a ConfChange (v1) and a ConfChangeV2 (v2).
 test "describe entry: conf changes" {
     let tests: [8]ConfChangeEntryCase = [
-        // Empty: a zero ConfChange adds node 0; a zero ConfChangeV2 leaves a joint config.
         ConfChangeEntryCase{ data: List<u8>.new(), v1: "v0", v2: "" },
-        // ConfChange{Type: RemoveNode, NodeID: 1}: confchange_v1_remove_leader.txt
         ConfChangeEntryCase{ data: List<u8>.from([0x10, 0x01, 0x18, 0x01]), v1: "r1", v2: "" },
-        // ConfChange{Type: AddLearnerNode, NodeID: 7}
         ConfChangeEntryCase{ data: List<u8>.from([0x10, 0x03, 0x18, 0x07]), v1: "l7", v2: "" },
-        // ConfChangeV2{Changes: [{RemoveNode 1} {AddNode 4}]}: confchange_v2_replace_leader.txt
         ConfChangeEntryCase{
             data: List<u8>.from([
                 0x12,
@@ -393,7 +372,6 @@ test "describe entry: conf changes" {
             v1: "v0",
             v2: "r1 v4",
         },
-        // An enum value out of range is an unknown field, not an error.
         ConfChangeEntryCase{ data: List<u8>.from([0x08, 0x05]), v1: "v0", v2: "" },
         ConfChangeEntryCase{
             data: List<u8>.from([0xff]),
@@ -431,7 +409,6 @@ test "describe entry: conf changes" {
 test "describe ready" {
     testing::expect_eq(Ready.new().describe(null), "<empty Ready>")
 
-    // async_storage_writes.txt
     var rd = Ready.new()
     rd.soft_state = SoftState{ lead: 1, raft_state: StateType.Follower }
     rd.hard_state = raftpb::HardState{ term: 1, vote: 1, commit: 11 }
@@ -463,7 +440,6 @@ test "describe ready" {
 
         """)
 
-    // An empty HardState and Snapshot are left out; ReadStates print as Go's %v.
     var rd2 = Ready.new()
     rd2.hard_state = raftpb::HardState{ term: 0, .. }
     rd2.snapshot = raftpb::Snapshot.new()
@@ -550,7 +526,6 @@ test "vote response type of a non-vote message" panics "not a vote message: MsgA
     vote_resp_msg_type(raftpb::MessageType.MsgApp)
 }
 
-// Outputs of Go's fmt.Sprintf("%q", []byte(s)).
 test "quote as Go's %q" {
     testing::expect_eq(quote(""), "\"\"")
     testing::expect_eq(quote("prop_1"), "\"prop_1\"")
