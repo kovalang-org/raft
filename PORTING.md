@@ -134,11 +134,13 @@ raft (root):
 - `state_trace_nop.go` → its `STATE_TRACE_DEPLOYED`; the hooks it makes no-ops (`traceInitState`, `traceSendMessage`, …) → none.
 - Test `stateMachine` interface (`*raft`, `*blackHole`) → `enum StateMachine { Node{ r }, BlackHole }`; `newNetwork(nil, nopStepper, a)` → `new_network(own List<?StateMachine>)` (null: a new node); `nt.peers[id].(*raft)` → `nt.raft(id)`, `nt->raft_mut(id)`; `nt.storage[id]` → that node's own storage. A node the test also keeps (Go shares the pointer) is moved into the network and reached through it.
 - Test `configFunc func(*Config)` → `?fn(mut Config<MemoryStorage>)`; `msgHook` → `?fn(raftpb::Message) bool` (a stored function is a named one); `withPeers(…)`, `withLearners(…)` (closures) → `with_peers([…])` values of `TestMemoryStorageOption`; the network's `rand.Float64()` → its own `PredictableGenerator`; `nt.t = t` (logs each message) → none.
-- Test `nextEnts(r, s)` → `next_ents(mut r)` (`s` is `r`'s storage); `fakeStep`, which sets a captured flag → `fake_step`, which panics (a stored function captures nothing). `TestLeaderTransferAfterSnapshot`'s `msgHook`, which keeps the message it drops → `drop_app_resp_from_3`, and the test builds that message again.
+- Test `nextEnts(r, s)` → `next_ents(mut r)` (`s` is `r`'s storage); `fakeStep`, which sets a captured flag → `fake_step`, which panics (a stored function captures nothing). A `msgHook` closure keeping the messages it drops (`TestLeaderTransferAfterSnapshot`, `TestReadOnlyDuplicateRequest`) → a named function, and the network keeps what its hook dropped in `hook_dropped`.
 - Test `requireEqualEntries`, `assertEqualMessages` (`proto.Equal`, field values and presence) → `==`, `testing::expect_eq`: Kova's generated equality compares the same. `sort.Sort(messageSlice(msgs))` → `msgs->sort_by(message_less)`; `commitNoopEntry(r, s)` → `commit_noop_entry(mut r)` (`s` is `r`'s storage).
 - Test bodies shared by an enum's cases, `testNonleaderStartElection(t, StateFollower)` → `StateType.Follower.test_nonleader_start_election()` (`attach`). `SetLogger(discardLogger)` around a test → the node's `Config.logger = Logger.discard()`. A `map[uint64]bool` of votes → a `List` of `Vote{ id, granted }` (Go's map order is random, so the order doesn't matter).
 - Test `diffu(a, b)` (`diff -u` on two temp files) → the same name over `datadriven::unified_diff`, no process or file; `ltoa(l)` → `l.ltoa()`, each entry in Kova's literal form (`${e:?}`) where Go prints protobuf text: both show which optional fields are set. The `for i, p := range tt.peers { … diffu(base, ltoa(sm.raftLog)) … }` loops → `nt.check_logs(base, ctx)`.
 - `TestStateTransition`'s `recover` → its panicking cases as `panics` tests `TestStateTransition/3`, `/13`, `/14`. `TestProposal`'s `recover` → none: no case panics any more (a candidate drops a proposal with `ErrProposalDropped`, which the test network ignores).
+- `TestRemoveNode`'s and `TestRemoveLearner`'s `recover` of the final panic (removing the last voter) → the whole test `panics "removed all voters"`: an earlier failed assertion panics with another message, which fails it.
+- Tests that keep `n1, n2, n3` after `newNetwork(n1, n2, n3)` → `nt.raft(id)`; their repeated per-node state and term checks → `nt.expect_states([…])`, `nt.expect_terms([…])`; their shared setup (three followers at term 1, CheckQuorum, PreVote) → `followers_network(check_quorum, pre_vote)`.
 - `RawNode` → `RawNode<S: Storage>`, owning the node and so its storage: `NewRawNode(c) (*RawNode, error)` → `RawNode<S>.new(own c)` (Go's error is always nil; an invalid config panics, as newRaft). The storage Go shares with the application → `rn->storage()`, a writable view (`rn->storage()->append(rd.entries)`); the node's logger → `rn->logger()` (`->take()` its lines).
 - `ErrStepLocalMsg`, `ErrStepPeerNotFound` → `StepError.StepLocalMsg`, `.StepPeerNotFound`. Methods with no error result (`ReportUnreachable`, `TransferLeader`, …) drop the step's error, as Go's `_ =`.
 - `Ready` shares `r.msgs`, the unstable entries and the read states with the node until `acceptReady` drops them → copies: `readyWithoutAccept` stays read-only, `Ready()` then clears the node's.
@@ -167,7 +169,7 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 
 | Package | Go | Kova | Go tests | Kova tests |
 |---|---:|---:|---:|---:|
-| raft | 4442 | 4730 | 7517 | 7561 |
+| raft | 4442 | 4730 | 7517 | 8984 |
 | raftpb | 1352 | 1006 | 185 | 516 |
 | quorum | 274 | 270 | 404 | 424 |
 | tracker | 664 | 640 | 396 | 463 |
