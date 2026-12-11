@@ -1,0 +1,120 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft logger.go; modified.
+
+import std
+import std::mem
+
+// The level of a log line, lowest first. `None` is only a Logger's level: it
+// keeps nothing.
+pub enum LogLevel implements std::Equality, std::Format {
+    Debug,
+    Info,
+    Warn,
+    Error,
+    Fatal,
+    None,
+}
+
+// The name a line starts with, as upstream's loggers print it.
+pub fn (l: LogLevel).format(out: mut String) {
+    match l {
+        LogLevel.Debug => out->append("DEBUG")
+        LogLevel.Info => out->append("INFO")
+        LogLevel.Warn => out->append("WARN")
+        LogLevel.Error => out->append("ERROR")
+        LogLevel.Fatal => out->append("FATAL")
+        LogLevel.None => out->append("NONE")
+    }
+}
+
+fn (l: LogLevel).rank() u8 {
+    match l {
+        LogLevel.Debug => return 0
+        LogLevel.Info => return 1
+        LogLevel.Warn => return 2
+        LogLevel.Error => return 3
+        LogLevel.Fatal => return 4
+        LogLevel.None => return 5
+    }
+}
+
+// One logged line.
+pub struct LogLine implements std::Equality, std::Format {
+    pub level: LogLevel,
+    pub text: String,
+}
+
+// `INFO: text`, as DefaultLogger's header.
+pub fn (l: LogLine).format(out: mut String) {
+    out->append("${l.level}: ${l.text}")
+}
+
+// Logger collects raft's log lines for the application to print. Kova has no
+// ambient I/O, so it can't write to stderr itself: the application takes the
+// lines (`take`) and prints them with its own `io`, as often as it likes.
+// Upstream's Panic and Fatal are `panic(...)` at the call site.
+pub struct Logger {
+    // Lines below this level are dropped: Info by default, as DefaultLogger
+    // without EnableDebug.
+    pub level: LogLevel = LogLevel.Info,
+    pending: List<LogLine>,
+}
+
+// A logger keeping Info and above, as upstream's default logger.
+pub fn Logger.new() Logger {
+    return Logger{ pending: List<LogLine>.new(), .. }
+}
+
+// A logger keeping nothing, as upstream's discardLogger.
+pub fn Logger.discard() Logger {
+    return Logger{ level: LogLevel.None, pending: List<LogLine>.new() }
+}
+
+pub fn (l: mut Logger)->enable_debug() {
+    l.level = LogLevel.Debug
+}
+
+pub fn (l: mut Logger)->debug(text: own String) {
+    l->log(LogLevel.Debug, own text)
+}
+
+pub fn (l: mut Logger)->info(text: own String) {
+    l->log(LogLevel.Info, own text)
+}
+
+pub fn (l: mut Logger)->warning(text: own String) {
+    l->log(LogLevel.Warn, own text)
+}
+
+pub fn (l: mut Logger)->error(text: own String) {
+    l->log(LogLevel.Error, own text)
+}
+
+pub fn (l: mut Logger)->log(level: LogLevel, text: own String) {
+    if level.rank() >= l.level.rank() {
+        l.pending->push(LogLine{ level: level, text: own text })
+    }
+}
+
+// The lines logged since the last take, oldest first.
+pub fn (l: Logger).lines() []LogLine in l {
+    return l.pending
+}
+
+// Hands over the lines logged since the last take, oldest first, and forgets them.
+pub fn (l: mut Logger)->take() List<LogLine> {
+    return mem::replace(mut l.pending, List<LogLine>.new())
+}

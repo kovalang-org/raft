@@ -80,6 +80,45 @@ test "TestDescribeSnapshot" {
     )
 }
 
+struct LimitSizeCase {
+    max_size: u64,
+    want: List<raftpb::Entry>,
+}
+
+test "TestLimitSize" {
+    let ents: List<raftpb::Entry> = List<raftpb::Entry>.from([
+        raftpb::Entry{ term: 4, index: 4, .. },
+        raftpb::Entry{ term: 5, index: 5, .. },
+        raftpb::Entry{ term: 6, index: 6, .. },
+    ])
+    let tests: [6]LimitSizeCase = [
+        LimitSizeCase{ max_size: u64.MAX, want: ents.clone() },  // all entries are returned
+        // Even if maxSize is zero, the first entry should be returned.
+        LimitSizeCase{ max_size: 0, want: ents[..<1].clone() },
+        // Limit to 2.
+        LimitSizeCase{ max_size: ents[0].size() + ents[1].size(), want: ents[..<2].clone() },
+        LimitSizeCase{
+            max_size: ents[0].size() + ents[1].size() + ents[2].size() / 2,
+            want: ents[..<2].clone(),
+        },
+        LimitSizeCase{
+            max_size: ents[0].size() + ents[1].size() + ents[2].size() - 1,
+            want: ents[..<2].clone(),
+        },
+        // All.
+        LimitSizeCase{
+            max_size: ents[0].size() + ents[1].size() + ents[2].size(),
+            want: ents.clone(),
+        },
+    ]
+    for tt in tests {
+        let got: []raftpb::Entry = limit_size(ents, tt.max_size)
+        testing::expect_eq(got.clone(), tt.want)
+        let size: EntryEncodingSize = ents_size(got)
+        testing::expect(got.len() == 1 || size <= tt.max_size)
+    }
+}
+
 struct MsgCase {
     msgt: raftpb::MessageType,
     want: bool,
@@ -149,6 +188,14 @@ test "TestIsResponseMsg" {
             panic("#${i}: is_response_msg(${tt.msgt}) = ${!tt.want}, want ${tt.want}")
         }
     }
+}
+
+// TestPayloadSizeOfEmptyEntry ensures that payloadSize of empty entry is always zero.
+// This property is important because new leaders append an empty entry to their log,
+// and we don't want this to count towards the uncommitted log quota.
+test "TestPayloadSizeOfEmptyEntry" {
+    let e = raftpb::Entry{ data: null, .. }
+    testing::expect_eq(payload_size(e), 0)
 }
 
 // The tests below are the port's own: shapes the scenario files print that upstream's
@@ -522,4 +569,28 @@ test "quote as Go's %q" {
         quote("\xff\xe2\x82a\xed\xa0\x80\xc0\x80\xef\xbf\xbd"),
         "\"\\xff\\xe2\\x82a\\xed\\xa0\\x80\\xc0\\x80\xef\xbf\xbd\"",
     )
+}
+
+test "payloads size sums data lengths only" {
+    let ents: List<raftpb::Entry> = List<raftpb::Entry>.from([
+        raftpb::Entry{ term: 1, index: 1, .. },
+        raftpb::Entry{ term: 1, index: 2, data: bytes("abc"), .. },
+        raftpb::Entry{ term: 9, index: 3, data: bytes("de"), .. },
+    ])
+    testing::expect_eq(payloads_size(ents), 5)
+    testing::expect_eq(payloads_size(ents[..<1]), 0)
+}
+
+test "conf states equivalent up to order" {
+    var cs1: raftpb::ConfState = raftpb::ConfState.new()
+    cs1.voters = List<u64>.from([1, 2, 3])
+    var cs2: raftpb::ConfState = raftpb::ConfState.new()
+    cs2.voters = List<u64>.from([3, 1, 2])
+    assert_conf_states_equivalent(cs1, cs2)
+}
+
+test "conf states not equivalent panic" panics "ConfStates not equivalent after sorting:" {
+    var cs1: raftpb::ConfState = raftpb::ConfState.new()
+    cs1.voters = List<u64>.from([1, 2])
+    assert_conf_states_equivalent(cs1, raftpb::ConfState.new())
 }

@@ -1,0 +1,179 @@
+// Copyright 2024 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft types_test.go; modified.
+
+import std::testing
+import raft::raftpb
+
+struct EntryIdCase {
+    entry: raftpb::Entry,
+    want: EntryId,
+}
+
+test "TestEntryID" {
+    // Some obvious checks first.
+    testing::expect_eq(EntryId{ term: 5, index: 10 }, EntryId{ term: 5, index: 10 })
+    testing::expect(EntryId{ term: 4, index: 10 } != EntryId{ term: 5, index: 10 })
+    testing::expect(EntryId{ term: 5, index: 9 } != EntryId{ term: 5, index: 10 })
+
+    let tests: [3]EntryIdCase = [
+        EntryIdCase{ entry: raftpb::Entry{ .. }, want: EntryId{ term: 0, index: 0 } },
+        EntryIdCase{
+            entry: raftpb::Entry{ term: 1, index: 2, data: List<u8>.from("data"), .. },
+            want: EntryId{ term: 1, index: 2 },
+        },
+        EntryIdCase{
+            entry: raftpb::Entry{ term: 10, index: 123, .. },
+            want: EntryId{ term: 10, index: 123 },
+        },
+    ]
+    for tt in tests {
+        testing::expect_eq(pb_entry_id(tt.entry), tt.want)
+    }
+}
+
+fn id_at(index: u64, term: u64) EntryId {
+    return EntryId{ term: term, index: index }
+}
+
+fn entry_at(index: u64, term: u64) raftpb::Entry {
+    return raftpb::Entry{ term: term, index: index, .. }
+}
+
+struct LogSliceCase {
+    term: u64,
+    prev: EntryId,
+    entries: List<raftpb::Entry>,
+    not_ok: bool,
+    last: EntryId,
+}
+
+fn log_slice_case(
+    term: u64,
+    prev: EntryId,
+    entries: own List<raftpb::Entry>,
+    not_ok: bool,
+    last: EntryId,
+) LogSliceCase {
+    return LogSliceCase{ term: term, prev: prev, entries: own entries, not_ok: not_ok, last: last }
+}
+
+test "TestLogSlice" {
+    let none: EntryId = id_at(0, 0)
+    let tests: [19]LogSliceCase = [
+        // Empty "dummy" slice, starting at (0, 0) origin of the log.
+        log_slice_case(0, none, List<raftpb::Entry>.new(), false, id_at(0, 0)),
+        // Empty slice with a given prev ID. Valid only if term >= prev.term.
+        log_slice_case(0, id_at(123, 10), List<raftpb::Entry>.new(), true, none),
+        log_slice_case(9, id_at(123, 10), List<raftpb::Entry>.new(), true, none),
+        log_slice_case(10, id_at(123, 10), List<raftpb::Entry>.new(), false, id_at(123, 10)),
+        log_slice_case(11, id_at(123, 10), List<raftpb::Entry>.new(), false, id_at(123, 10)),
+        // A single entry.
+        log_slice_case(0, none, List<raftpb::Entry>.from([entry_at(1, 1)]), true, none),
+        log_slice_case(1, none, List<raftpb::Entry>.from([entry_at(1, 1)]), false, id_at(1, 1)),
+        log_slice_case(2, none, List<raftpb::Entry>.from([entry_at(1, 1)]), false, id_at(1, 1)),
+        // Multiple entries.
+        log_slice_case(
+            2,
+            none,
+            List<raftpb::Entry>.from([entry_at(2, 1), entry_at(3, 1), entry_at(4, 2)]),
+            true,
+            none,
+        ),
+        log_slice_case(
+            1,
+            id_at(1, 1),
+            List<raftpb::Entry>.from([entry_at(2, 1), entry_at(3, 1), entry_at(4, 2)]),
+            true,
+            none,
+        ),
+        log_slice_case(
+            2,
+            id_at(1, 1),
+            List<raftpb::Entry>.from([entry_at(2, 1), entry_at(3, 1), entry_at(4, 2)]),
+            false,
+            id_at(4, 2),
+        ),
+        // First entry inconsistent with prev.
+        log_slice_case(10, id_at(123, 5), List<raftpb::Entry>.from([entry_at(111, 5)]), true, none),
+        log_slice_case(10, id_at(123, 5), List<raftpb::Entry>.from([entry_at(124, 4)]), true, none),
+        log_slice_case(10, id_at(123, 5), List<raftpb::Entry>.from([entry_at(234, 6)]), true, none),
+        log_slice_case(
+            10,
+            id_at(123, 5),
+            List<raftpb::Entry>.from([entry_at(124, 6)]),
+            false,
+            id_at(124, 6),
+        ),
+        // Inconsistent entries.
+        log_slice_case(
+            10,
+            id_at(12, 2),
+            List<raftpb::Entry>.from([entry_at(13, 2), entry_at(12, 2)]),
+            true,
+            none,
+        ),
+        log_slice_case(
+            10,
+            id_at(12, 2),
+            List<raftpb::Entry>.from([entry_at(13, 2), entry_at(15, 2)]),
+            true,
+            none,
+        ),
+        log_slice_case(
+            10,
+            id_at(12, 2),
+            List<raftpb::Entry>.from([entry_at(13, 2), entry_at(14, 1)]),
+            true,
+            none,
+        ),
+        log_slice_case(
+            10,
+            id_at(12, 2),
+            List<raftpb::Entry>.from([entry_at(13, 2), entry_at(14, 3)]),
+            false,
+            id_at(14, 3),
+        ),
+    ]
+    for tt in tests {
+        let s = LogSlice{ term: tt.term, prev: tt.prev, entries: tt.entries.clone() }
+        testing::expect_eq(s.valid().error != null, tt.not_ok)
+        if !tt.not_ok {
+            let last: EntryId = s.last_entry_id()
+            testing::expect_eq(last, tt.last)
+            testing::expect_eq(s.last_index(), last.index)
+        }
+    }
+}
+
+test "log slice errors format as upstream's" {
+    let s = LogSlice{
+        term: 10,
+        prev: id_at(12, 2),
+        entries: List<raftpb::Entry>.from([entry_at(13, 2), entry_at(15, 2)]),
+    }
+    let r: !LogSliceError = s.valid()
+    testing::expect_eq(
+        "${r.error}",
+        "leader term 10: entries {term:2 index:13} and {term:2 index:15} not consistent",
+    )
+    let s2 = LogSlice{
+        term: 1,
+        prev: id_at(1, 1),
+        entries: List<raftpb::Entry>.from([entry_at(2, 2)]),
+    }
+    let r2: !LogSliceError = s2.valid()
+    testing::expect_eq("${r2.error}", "leader term 1: entry {term:2 index:2} has a newer term")
+}

@@ -1,0 +1,590 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft log_unstable_test.go; modified.
+
+import std::testing
+import raft::raftpb
+
+// `&pb.Snapshot{Metadata: &pb.SnapshotMetadata{Index: new(index), Term: new(term)}}`.
+fn snap_of(i: u64, term: u64) raftpb::Snapshot {
+    return raftpb::Snapshot{
+        metadata: raftpb::SnapshotMetadata{
+            conf_state: raftpb::ConfState.new(),
+            index: i,
+            term: term,
+        },
+        ..
+    }
+}
+
+fn no_entries() List<raftpb::Entry> {
+    return List<raftpb::Entry>.new()
+}
+
+struct UnstableIndexCase {
+    entries: List<raftpb::Entry>,
+    offset: u64,
+    snap: ?raftpb::Snapshot,
+    wok: bool,
+    windex: u64,
+}
+
+test "TestUnstableMaybeFirstIndex" {
+    let tests: [4]UnstableIndexCase = [
+        // no snapshot
+        UnstableIndexCase{
+            entries: from_index(5).terms([1]),
+            offset: 5,
+            snap: null,
+            wok: false,
+            windex: 0,
+        },
+        UnstableIndexCase{ entries: no_entries(), offset: 0, snap: null, wok: false, windex: 0 },
+        // has snapshot
+        UnstableIndexCase{
+            entries: from_index(5).terms([1]),
+            offset: 5,
+            snap: snap_of(4, 1),
+            wok: true,
+            windex: 5,
+        },
+        UnstableIndexCase{
+            entries: no_entries(),
+            offset: 5,
+            snap: snap_of(4, 1),
+            wok: true,
+            windex: 5,
+        },
+    ]
+    for tt in tests {
+        let u = Unstable{
+            snapshot: tt.snap.clone(),
+            entries: tt.entries.clone(),
+            offset: tt.offset,
+            ..
+        }
+        let i: ?u64 = u.maybe_first_index()
+        testing::expect_eq(i != null, tt.wok)
+        testing::expect_eq(i ?? 0, tt.windex)
+    }
+}
+
+test "TestMaybeLastIndex" {
+    let tests: [4]UnstableIndexCase = [
+        // last in entries
+        UnstableIndexCase{
+            entries: from_index(5).terms([1]),
+            offset: 5,
+            snap: null,
+            wok: true,
+            windex: 5,
+        },
+        UnstableIndexCase{
+            entries: from_index(5).terms([1]),
+            offset: 5,
+            snap: snap_of(4, 1),
+            wok: true,
+            windex: 5,
+        },
+        // last in snapshot
+        UnstableIndexCase{
+            entries: no_entries(),
+            offset: 5,
+            snap: snap_of(4, 1),
+            wok: true,
+            windex: 4,
+        },
+        // empty unstable
+        UnstableIndexCase{ entries: no_entries(), offset: 0, snap: null, wok: false, windex: 0 },
+    ]
+    for tt in tests {
+        let u = Unstable{
+            snapshot: tt.snap.clone(),
+            entries: tt.entries.clone(),
+            offset: tt.offset,
+            ..
+        }
+        let i: ?u64 = u.maybe_last_index()
+        testing::expect_eq(i != null, tt.wok)
+        testing::expect_eq(i ?? 0, tt.windex)
+    }
+}
+
+struct UnstableTermCase {
+    entries: List<raftpb::Entry>,
+    offset: u64,
+    snap: ?raftpb::Snapshot,
+    index: u64,
+    wok: bool,
+    wterm: u64,
+}
+
+test "TestUnstableMaybeTerm" {
+    let tests: [10]UnstableTermCase = [
+        // term from entries
+        UnstableTermCase{
+            entries: from_index(5).terms([1]),
+            offset: 5,
+            snap: null,
+            index: 5,
+            wok: true,
+            wterm: 1,
+        },
+        UnstableTermCase{
+            entries: from_index(5).terms([1]),
+            offset: 5,
+            snap: null,
+            index: 6,
+            wok: false,
+            wterm: 0,
+        },
+        UnstableTermCase{
+            entries: from_index(5).terms([1]),
+            offset: 5,
+            snap: null,
+            index: 4,
+            wok: false,
+            wterm: 0,
+        },
+        UnstableTermCase{
+            entries: from_index(5).terms([1]),
+            offset: 5,
+            snap: snap_of(4, 1),
+            index: 5,
+            wok: true,
+            wterm: 1,
+        },
+        UnstableTermCase{
+            entries: from_index(5).terms([1]),
+            offset: 5,
+            snap: snap_of(4, 1),
+            index: 6,
+            wok: false,
+            wterm: 0,
+        },
+        // term from snapshot
+        UnstableTermCase{
+            entries: from_index(5).terms([1]),
+            offset: 5,
+            snap: snap_of(4, 1),
+            index: 4,
+            wok: true,
+            wterm: 1,
+        },
+        UnstableTermCase{
+            entries: from_index(5).terms([1]),
+            offset: 5,
+            snap: snap_of(4, 1),
+            index: 3,
+            wok: false,
+            wterm: 0,
+        },
+        UnstableTermCase{
+            entries: no_entries(),
+            offset: 5,
+            snap: snap_of(4, 1),
+            index: 5,
+            wok: false,
+            wterm: 0,
+        },
+        UnstableTermCase{
+            entries: no_entries(),
+            offset: 5,
+            snap: snap_of(4, 1),
+            index: 4,
+            wok: true,
+            wterm: 1,
+        },
+        UnstableTermCase{
+            entries: no_entries(),
+            offset: 0,
+            snap: null,
+            index: 5,
+            wok: false,
+            wterm: 0,
+        },
+    ]
+    for tt in tests {
+        let u = Unstable{
+            snapshot: tt.snap.clone(),
+            entries: tt.entries.clone(),
+            offset: tt.offset,
+            ..
+        }
+        let term: ?u64 = u.maybe_term(tt.index)
+        testing::expect_eq(term != null, tt.wok)
+        testing::expect_eq(term ?? 0, tt.wterm)
+    }
+}
+
+test "TestUnstableRestore" {
+    var u = Unstable{
+        snapshot: snap_of(4, 1),
+        entries: from_index(5).terms([1]),
+        offset: 5,
+        snapshot_in_progress: true,
+        offset_in_progress: 6,
+    }
+    let s: raftpb::Snapshot = snap_of(6, 2)
+    u->restore(s)
+
+    testing::expect_eq(u.offset, s.metadata.get_index() + 1)
+    testing::expect_eq(u.offset_in_progress, s.metadata.get_index() + 1)
+    testing::expect_eq(u.entries.len(), 0)
+    testing::expect_eq(u.snapshot, s)
+    testing::expect(!u.snapshot_in_progress)
+}
+
+struct UnstableNextEntriesCase {
+    entries: List<raftpb::Entry>,
+    offset: u64,
+    offset_in_progress: u64,
+    wentries: List<raftpb::Entry>,
+}
+
+test "TestUnstableNextEntries" {
+    let tests: [3]UnstableNextEntriesCase = [
+        // nothing in progress
+        UnstableNextEntriesCase{
+            entries: from_index(5).terms([1, 1]),
+            offset: 5,
+            offset_in_progress: 5,
+            wentries: from_index(5).terms([1, 1]),
+        },
+        // partially in progress
+        UnstableNextEntriesCase{
+            entries: from_index(5).terms([1, 1]),
+            offset: 5,
+            offset_in_progress: 6,
+            wentries: from_index(6).terms([1]),
+        },
+        // everything in progress
+        UnstableNextEntriesCase{
+            entries: from_index(5).terms([1, 1]),
+            offset: 5,
+            offset_in_progress: 7,
+            wentries: no_entries(),
+        },
+    ]
+    for tt in tests {
+        let u = Unstable{
+            entries: tt.entries.clone(),
+            offset: tt.offset,
+            offset_in_progress: tt.offset_in_progress,
+            ..
+        }
+        testing::expect_eq(u.next_entries().clone(), tt.wentries)
+    }
+}
+
+struct UnstableNextSnapshotCase {
+    snapshot: ?raftpb::Snapshot,
+    snapshot_in_progress: bool,
+    wsnapshot: ?raftpb::Snapshot,
+}
+
+test "TestUnstableNextSnapshot" {
+    let s: raftpb::Snapshot = snap_of(4, 1)
+    let tests: [3]UnstableNextSnapshotCase = [
+        // snapshot not unstable
+        UnstableNextSnapshotCase{ snapshot: null, snapshot_in_progress: false, wsnapshot: null },
+        // snapshot not in progress
+        UnstableNextSnapshotCase{
+            snapshot: s.clone(),
+            snapshot_in_progress: false,
+            wsnapshot: s.clone(),
+        },
+        // snapshot in progress
+        UnstableNextSnapshotCase{
+            snapshot: s.clone(),
+            snapshot_in_progress: true,
+            wsnapshot: null,
+        },
+    ]
+    for tt in tests {
+        let u = Unstable{
+            snapshot: tt.snapshot.clone(),
+            entries: no_entries(),
+            snapshot_in_progress: tt.snapshot_in_progress,
+            ..
+        }
+        testing::expect_eq(u.next_snapshot(), tt.wsnapshot)
+    }
+}
+
+struct UnstableAcceptCase {
+    entries: List<raftpb::Entry>,
+    snapshot: ?raftpb::Snapshot,
+    offset_in_progress: u64,
+    snapshot_in_progress: bool,
+    woffset_in_progress: u64,
+    wsnapshot_in_progress: bool,
+}
+
+fn accept_case(
+    entries: own List<raftpb::Entry>,
+    snapshot: own ?raftpb::Snapshot,
+    offset_in_progress: u64,
+    snapshot_in_progress: bool,
+    woffset_in_progress: u64,
+    wsnapshot_in_progress: bool,
+) UnstableAcceptCase {
+    return UnstableAcceptCase{
+        entries: own entries,
+        snapshot: own snapshot,
+        offset_in_progress: offset_in_progress,
+        snapshot_in_progress: snapshot_in_progress,
+        woffset_in_progress: woffset_in_progress,
+        wsnapshot_in_progress: wsnapshot_in_progress,
+    }
+}
+
+test "TestUnstableAcceptInProgress" {
+    let tests: [15]UnstableAcceptCase = [
+        accept_case(no_entries(), null, 5, false, 5, false),  // no entries; snapshot not already in progress
+        accept_case(from_index(5).terms([1]), null, 5, false, 6, false),  // entries not in progress
+        accept_case(from_index(5).terms([1, 1]), null, 5, false, 7, false),  // entries not in progress
+        accept_case(from_index(5).terms([1, 1]), null, 6, false, 7, false),  // in-progress to the first entry
+        accept_case(from_index(5).terms([1, 1]), null, 7, false, 7, false),  // in-progress to the second entry
+        // with snapshot
+        accept_case(no_entries(), snap_of(4, 1), 5, false, 5, true),  // no entries; snapshot not already in progress
+        accept_case(from_index(5).terms([1]), snap_of(4, 1), 5, false, 6, true),  // entries not in progress
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 5, false, 7, true),  // entries not in progress
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 6, false, 7, true),  // in-progress to the first entry
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 7, false, 7, true),  // in-progress to the second entry
+        accept_case(no_entries(), snap_of(4, 1), 5, true, 5, true),  // entries not in progress; snapshot already in progress
+        accept_case(from_index(5).terms([1]), snap_of(4, 1), 5, true, 6, true),  // entries not in progress
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 5, true, 7, true),  // entries not in progress
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 6, true, 7, true),  // in-progress to the first entry
+        accept_case(from_index(5).terms([1, 1]), snap_of(4, 1), 7, true, 7, true),  // in-progress to the second entry
+    ]
+    for tt in tests {
+        var u = Unstable{
+            snapshot: tt.snapshot.clone(),
+            entries: tt.entries.clone(),
+            snapshot_in_progress: tt.snapshot_in_progress,
+            offset_in_progress: tt.offset_in_progress,
+            ..
+        }
+        u->accept_in_progress()
+        testing::expect_eq(u.offset_in_progress, tt.woffset_in_progress)
+        testing::expect_eq(u.snapshot_in_progress, tt.wsnapshot_in_progress)
+    }
+}
+
+struct UnstableStableToCase {
+    entries: List<raftpb::Entry>,
+    offset: u64,
+    offset_in_progress: u64,
+    snap: ?raftpb::Snapshot,
+    index: u64,
+    term: u64,
+    woffset: u64,
+    woffset_in_progress: u64,
+    wlen: usize,
+}
+
+fn stable_to_case(
+    entries: own List<raftpb::Entry>,
+    offset: u64,
+    offset_in_progress: u64,
+    snap: own ?raftpb::Snapshot,
+    index: u64,
+    term: u64,
+    woffset: u64,
+    woffset_in_progress: u64,
+    wlen: usize,
+) UnstableStableToCase {
+    return UnstableStableToCase{
+        entries: own entries,
+        offset: offset,
+        offset_in_progress: offset_in_progress,
+        snap: own snap,
+        index: index,
+        term: term,
+        woffset: woffset,
+        woffset_in_progress: woffset_in_progress,
+        wlen: wlen,
+    }
+}
+
+test "TestUnstableStableTo" {
+    let tests: [13]UnstableStableToCase = [
+        stable_to_case(no_entries(), 0, 0, null, 5, 1, 0, 0, 0),
+        stable_to_case(from_index(5).terms([1]), 5, 6, null, 5, 1, 6, 6, 0),  // stable to the first entry
+        stable_to_case(from_index(5).terms([1, 1]), 5, 6, null, 5, 1, 6, 6, 1),  // stable to the first entry
+        // stable to the first entry and in-progress ahead
+        stable_to_case(from_index(5).terms([1, 1]), 5, 7, null, 5, 1, 6, 7, 1),
+        // stable to the first entry and term mismatch
+        stable_to_case(from_index(6).terms([2]), 6, 7, null, 6, 1, 6, 7, 1),
+        stable_to_case(from_index(5).terms([1]), 5, 6, null, 4, 1, 5, 6, 1),  // stable to old entry
+        stable_to_case(from_index(5).terms([1]), 5, 6, null, 4, 2, 5, 6, 1),  // stable to old entry
+        // with snapshot
+        stable_to_case(from_index(5).terms([1]), 5, 6, snap_of(4, 1), 5, 1, 6, 6, 0),  // stable to the first entry
+        stable_to_case(from_index(5).terms([1, 1]), 5, 6, snap_of(4, 1), 5, 1, 6, 6, 1),  // stable to the first entry
+        // stable to the first entry and in-progress ahead
+        stable_to_case(from_index(5).terms([1, 1]), 5, 7, snap_of(4, 1), 5, 1, 6, 7, 1),
+        // stable to the first entry and term mismatch
+        stable_to_case(from_index(6).terms([2]), 6, 7, snap_of(5, 1), 6, 1, 6, 7, 1),
+        stable_to_case(from_index(5).terms([1]), 5, 6, snap_of(4, 1), 4, 1, 5, 6, 1),  // stable to snapshot
+        stable_to_case(from_index(5).terms([2]), 5, 6, snap_of(4, 2), 4, 1, 5, 6, 1),  // stable to old entry
+    ]
+    for tt in tests {
+        var u = Unstable{
+            snapshot: tt.snap.clone(),
+            entries: tt.entries.clone(),
+            offset: tt.offset,
+            offset_in_progress: tt.offset_in_progress,
+            ..
+        }
+        var logger = Logger.new()
+        u->stable_to(EntryId{ term: tt.term, index: tt.index }, mut logger)
+        testing::expect_eq(u.offset, tt.woffset)
+        testing::expect_eq(u.offset_in_progress, tt.woffset_in_progress)
+        testing::expect_eq(u.entries.len(), tt.wlen)
+    }
+}
+
+struct UnstableTruncateCase {
+    entries: List<raftpb::Entry>,
+    offset: u64,
+    offset_in_progress: u64,
+    toappend: List<raftpb::Entry>,
+    woffset: u64,
+    woffset_in_progress: u64,
+    wentries: List<raftpb::Entry>,
+}
+
+fn truncate_case(
+    entries: own List<raftpb::Entry>,
+    offset: u64,
+    offset_in_progress: u64,
+    toappend: own List<raftpb::Entry>,
+    woffset: u64,
+    woffset_in_progress: u64,
+    wentries: own List<raftpb::Entry>,
+) UnstableTruncateCase {
+    return UnstableTruncateCase{
+        entries: own entries,
+        offset: offset,
+        offset_in_progress: offset_in_progress,
+        toappend: own toappend,
+        woffset: woffset,
+        woffset_in_progress: woffset_in_progress,
+        wentries: own wentries,
+    }
+}
+
+test "TestUnstableTruncateAndAppend" {
+    let tests: [9]UnstableTruncateCase = [
+        // append to the end
+        truncate_case(
+            from_index(5).terms([1]),
+            5,
+            5,
+            from_index(6).terms([1, 1]),
+            5,
+            5,
+            from_index(5).terms([1, 1, 1]),
+        ),
+        truncate_case(
+            from_index(5).terms([1]),
+            5,
+            6,
+            from_index(6).terms([1, 1]),
+            5,
+            6,
+            from_index(5).terms([1, 1, 1]),
+        ),
+        // replace the unstable entries
+        truncate_case(
+            from_index(5).terms([1]),
+            5,
+            5,
+            from_index(5).terms([2, 2]),
+            5,
+            5,
+            from_index(5).terms([2, 2]),
+        ),
+        truncate_case(
+            from_index(5).terms([1]),
+            5,
+            5,
+            from_index(4).terms([2, 2, 2]),
+            4,
+            4,
+            from_index(4).terms([2, 2, 2]),
+        ),
+        truncate_case(
+            from_index(5).terms([1]),
+            5,
+            6,
+            from_index(5).terms([2, 2]),
+            5,
+            5,
+            from_index(5).terms([2, 2]),
+        ),
+        // truncate the existing entries and append
+        truncate_case(
+            from_index(5).terms([1, 1, 1]),
+            5,
+            5,
+            from_index(6).terms([2]),
+            5,
+            5,
+            from_index(5).terms([1, 2]),
+        ),
+        truncate_case(
+            from_index(5).terms([1, 1, 1]),
+            5,
+            5,
+            from_index(7).terms([2, 2]),
+            5,
+            5,
+            from_index(5).terms([1, 1, 2, 2]),
+        ),
+        truncate_case(
+            from_index(5).terms([1, 1, 1]),
+            5,
+            6,
+            from_index(6).terms([2]),
+            5,
+            6,
+            from_index(5).terms([1, 2]),
+        ),
+        truncate_case(
+            from_index(5).terms([1, 1, 1]),
+            5,
+            7,
+            from_index(6).terms([2]),
+            5,
+            6,
+            from_index(5).terms([1, 2]),
+        ),
+    ]
+    for tt in tests {
+        var u = Unstable{
+            entries: tt.entries.clone(),
+            offset: tt.offset,
+            offset_in_progress: tt.offset_in_progress,
+            ..
+        }
+        var logger = Logger.new()
+        u->truncate_and_append(tt.toappend, mut logger)
+        testing::expect_eq(u.offset, tt.woffset)
+        testing::expect_eq(u.offset_in_progress, tt.woffset_in_progress)
+        testing::expect_eq(u.entries, tt.wentries)
+    }
+}

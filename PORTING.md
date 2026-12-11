@@ -91,6 +91,22 @@ raft (root):
 - `DescribeReady`'s `ReadStates %v` → Go's `%v` text written out: `ReadStates [{3 [97 98]} {4 []}]`.
 - `Ready`'s embedded `*SoftState`, `*pb.HardState` → fields `soft_state: ?SoftState`, `hard_state: ?HardState` (no promoted `rd.Lead`, `rd.Term`); `Snapshot *pb.Snapshot` → `?Snapshot`; `Ready{}` → `Ready.new()`. `SoftState.equal` → `==`.
 - `IsEmptyHardState(*pb.HardState)`, `IsEmptySnap(*pb.Snapshot)` → take `?HardState`, `?Snapshot`, null being empty; `emptyState` → a `HardState{ .. }` literal.
+- `Logger` (interface) + `DefaultLogger` (stderr) + `SetLogger`/`getLogger`/`discardLogger` (globals) → one struct `Logger` that keeps lines (`LogLine{ level, text }`) at or above its `level` for the application to `take()` and print with its own `io`: Kova has no ambient I/O and no mutable globals. No user-supplied logger type: it couldn't print either (a capability can't be a field), and a `LogLine` carries what any output format needs (DefaultLogger's `INFO: …`, rafttest's `INFO …` drained into the scenario output after each call into a node). `Logger.new()` keeps Info and up (DefaultLogger), `Logger.discard()` nothing; `EnableDebug` → `enable_debug()`; `EnableTimestamps` → none (the application stamps what it prints).
+- `Debug`/`Debugf`, `Info`/`Infof`, `Warning`/`Warningf`, `Error`/`Errorf` → `debug(text)`, `info`, `warning`, `error`, the text built by interpolation; `Panic`/`Panicf`, `Fatal`/`Fatalf` and `getLogger().Panicf` → `panic("…")` at the call site, so `assertConfStatesEquivalent(l, cs1, cs2)` takes no Logger (a panic can't be caught, so a line logged first would never be read).
+- `raftLog.logger`, `unstable.logger` (one shared pointer) → no field: the raft node owns the Logger, and the methods that log take it last (`l->append(ents, mut logger)`, `stable_to`, `maybe_append`, `find_conflict`, `restore`, unstable's `stable_to`, `truncate_and_append`); `newLog(storage, logger)` → `new_log(own storage)`.
+- `Storage` interface (shared by pointer between the application and raft) → `interface Storage`, and `raftLog` → `RaftLog<S: Storage>`, which owns its storage (`l.storage->append(…)`): an interface value can't be a field.
+- `ErrCompacted`, `ErrSnapOutOfDate`, `ErrUnavailable`, `ErrSnapshotTemporarilyUnavailable` → `StorageError.Compacted`, `.SnapOutOfDate`, `.Unavailable`, `.SnapshotTemporarilyUnavailable`, formatting as Go's text; a Storage returns only these (upstream panics on any other error).
+- `InitialState() (*HardState, *ConfState, error)` → `initial_state() InitialState!StorageError`, a struct of both; nil HardState → one with every field unset.
+- `Entries` returns `[]*pb.Entry` the caller may append to → an owned `List<Entry>`; `MemoryStorage`'s mutex, full slice expressions and `callStats` (read only by benchmarks) → none. `NewMemoryStorage()` → `MemoryStorage.new()`; its private `lastIndex()`/`firstIndex()` → `last_log_index()`/`first_log_index()`, its `snapshot` field → `snap` (a field can't share a method's name).
+- `CreateSnapshot(i, cs *ConfState, data []byte)` → `create_snapshot(i, cs: ?ConfState, data: own ?List<u8>)`; `ApplySnapshot(snap)` → `apply_snapshot(snap)` (copies it).
+- `entryID`, `logSlice`, `unstable`, `raftLog` → `EntryId` (Kova's naming: no two capitals in a row), `LogSlice`, `Unstable`, `RaftLog`; `pbEntryID(e)` → `pb_entry_id(e)`; `valid() error` → `valid() !LogSliceError`, formatting as Go's text.
+- `entryEncodingSize`, `entryPayloadSize` → type aliases of `u64`; `noLimit` (raft.go) → `NO_LIMIT` in `log.kova`.
+- `maybeTerm`, `maybeFirstIndex`, `maybeLastIndex`, `maybeAppend` `(T, bool)` → `?T`; `findConflictByTerm(index, term) (uint64, uint64)` → an `EntryId`; `zeroTermOnOutOfBounds(l.term(i))` → `zero_term_on_out_of_bounds(i)` (a `T!E` can't be a parameter).
+- Entry slices shared between the log, its callers and messages → copies where a list is kept (`append` and `truncate_and_append` take `[]Entry` and copy it); views where upstream returns a sub-slice to read (`next_unstable_ents`, `unstable.slice`, `limit_size`). `shrinkEntriesArray`, `extend` (Go allocation tuning) → none: `drop_first`, `append`.
+- `nextSnapshot`, `snapshot()` return a clone, as upstream's `proto.Clone`; `nextEntries`' nil vs empty → empty.
+- `scan(lo, hi, pageSize, func([]*pb.Entry) error) error` → `iterator scan(lo, hi, page_size)` yielding each page: an anonymous function can't change the caller's locals, which the only caller's callback does. Its `errBreak` → `break`; its errors (which that caller turns into a panic) → a panic.
+- `allEntries`' retry after a racing compaction → none (no concurrent compaction): any error panics.
+- Test helper `index(i).terms(…)`, `termRange` → `from_index(i).terms([…])`, `term_range` (a test helper's name can't also name a local in the module's test files, and `index` names many). `t.Run` cases that panic → one `panics` test each, named as Go's subtest (`TestCommitTo/2`, `TestSlice/#02`).
 
 rafttest:
 
@@ -109,10 +125,10 @@ Non-blank lines without the licence header (Go from each file's `package` line, 
 
 | Package | Go | Kova | Go tests | Kova tests |
 |---|---:|---:|---:|---:|
-| raft | 4442 | 436 | 7517 | 473 |
+| raft | 4442 | 1640 | 7517 | 2673 |
 | raftpb | 1352 | 1006 | 185 | 516 |
 | quorum | 274 | 270 | 404 | 424 |
-| tracker | 664 | 637 | 396 | 463 |
+| tracker | 664 | 639 | 396 | 463 |
 | confchange | 502 | 2 | 342 | 0 |
 | rafttest | 1304 | 2 | 0 | 0 |
 | datadriven (cockroachdb/datadriven, not upstream) | – | 619 | – | 150 |

@@ -1,0 +1,219 @@
+// Copyright 2015 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Ported to Kova from etcd-io/raft log_unstable.go; modified.
+
+import std::math
+import raft::raftpb
+
+// unstable contains "unstable" log entries and snapshot state that has
+// not yet been written to Storage. The type serves two roles. First, it
+// holds on to new log entries and an optional snapshot until they are
+// handed to a Ready struct for persistence. Second, it continues to
+// hold on to this state after it has been handed off to provide raftLog
+// with a view of the in-progress log entries and snapshot until their
+// writes have been stabilized and are guaranteed to be reflected in
+// queries of Storage. After this point, the corresponding log entries
+// and/or snapshot can be cleared from unstable.
+//
+// unstable.entries[i] has raft log position i+unstable.offset.
+// Note that unstable.offset may be less than the highest log
+// position in storage; this means that the next write to storage
+// might need to truncate the log before persisting unstable.entries.
+//
+// The methods that log take the Logger as a parameter: its owner is the raft
+// node.
+struct Unstable {
+    // the incoming unstable snapshot, if any.
+    snapshot: ?raftpb::Snapshot = null,
+    // all entries that have not yet been written to storage.
+    entries: List<raftpb::Entry>,
+    // entries[i] has raft log position i+offset.
+    offset: u64 = 0,
+
+    // if true, snapshot is being written to storage.
+    snapshot_in_progress: bool = false,
+    // entries[:offsetInProgress-offset] are being written to storage.
+    // Like offset, offsetInProgress is exclusive, meaning that it
+    // contains the index following the largest in-progress entry.
+    // Invariant: offset <= offsetInProgress
+    offset_in_progress: u64 = 0,
+}
+
+// maybeFirstIndex returns the index of the first possible entry in entries
+// if it has a snapshot.
+fn (u: Unstable).maybe_first_index() ?u64 {
+    if u.snapshot != null {
+        return u.snapshot.metadata.get_index() + 1
+    }
+    return null
+}
+
+// maybeLastIndex returns the last index if it has at least one
+// unstable entry or snapshot.
+fn (u: Unstable).maybe_last_index() ?u64 {
+    let l: usize = u.entries.len()
+    if l != 0 {
+        return u.offset + u64(l) - 1
+    }
+    if u.snapshot != null {
+        return u.snapshot.metadata.get_index()
+    }
+    return null
+}
+
+// maybeTerm returns the term of the entry at index i, if there
+// is any.
+fn (u: Unstable).maybe_term(i: u64) ?u64 {
+    if i < u.offset {
+        if u.snapshot != null && u.snapshot.metadata.get_index() == i {
+            return u.snapshot.metadata.get_term()
+        }
+        return null
+    }
+
+    let last: ?u64 = u.maybe_last_index()
+    if last == null {
+        return null
+    }
+    if i > last {
+        return null
+    }
+
+    return u.entries[usize(i - u.offset)].get_term()
+}
+
+// nextEntries returns the unstable entries that are not already in the process
+// of being written to storage.
+fn (u: Unstable).next_entries() []raftpb::Entry in u {
+    let in_progress: usize = usize(u.offset_in_progress - u.offset)
+    return u.entries[in_progress..]
+}
+
+// nextSnapshot returns the unstable snapshot, if one exists that is not already
+// in the process of being written to storage.
+fn (u: Unstable).next_snapshot() ?raftpb::Snapshot {
+    if u.snapshot == null || u.snapshot_in_progress {
+        return null
+    }
+    return u.snapshot.clone()
+}
+
+// acceptInProgress marks all entries and the snapshot, if any, in the unstable
+// as having begun the process of being written to storage. The entries/snapshot
+// will no longer be returned from nextEntries/nextSnapshot. However, new
+// entries/snapshots added after a call to acceptInProgress will be returned
+// from those methods, until the next call to acceptInProgress.
+fn (u: mut Unstable)->accept_in_progress() {
+    let last: ?raftpb::Entry = u.entries.get_last()
+    if last != null {
+        // NOTE: +1 because offsetInProgress is exclusive, like offset.
+        u.offset_in_progress = last.get_index() + 1
+    }
+    if u.snapshot != null {
+        u.snapshot_in_progress = true
+    }
+}
+
+// stableTo marks entries up to the entry with the specified (index, term) as
+// being successfully written to stable storage.
+//
+// The method should only be called when the caller can attest that the entries
+// can not be overwritten by an in-progress log append. See the related comment
+// in newStorageAppendRespMsg.
+fn (u: mut Unstable)->stable_to(id: EntryId, logger: mut Logger) {
+    let gt: ?u64 = u.maybe_term(id.index)
+    if gt == null {
+        // Unstable entry missing. Ignore.
+        logger->info("entry at index ${id.index} missing from unstable log; ignoring")
+        return
+    }
+    if id.index < u.offset {
+        // Index matched unstable snapshot, not unstable entry. Ignore.
+        logger->info("entry at index ${id.index} matched unstable snapshot; ignoring")
+        return
+    }
+    if gt != id.term {
+        // Term mismatch between unstable entry and specified entry. Ignore.
+        // This is possible if part or all of the unstable log was replaced
+        // between that time that a set of entries started to be written to
+        // stable storage and when they finished.
+        logger->info(
+            "entry at (index,term)=(${id.index},${id.term}) mismatched with entry at (${id.index},${gt}) in unstable log; ignoring",
+        )
+        return
+    }
+    let num: usize = usize(id.index + 1 - u.offset)
+    u.entries->drop_first(num)
+    u.offset = id.index + 1
+    u.offset_in_progress = math::max(u.offset_in_progress, u.offset)
+}
+
+fn (u: mut Unstable)->stable_snap_to(i: u64) {
+    if u.snapshot != null && u.snapshot.metadata.get_index() == i {
+        u.snapshot = null
+        u.snapshot_in_progress = false
+    }
+}
+
+fn (u: mut Unstable)->restore(s: raftpb::Snapshot) {
+    u.offset = s.metadata.get_index() + 1
+    u.offset_in_progress = u.offset
+    u.entries = List<raftpb::Entry>.new()
+    u.snapshot = s.clone()
+    u.snapshot_in_progress = false
+}
+
+fn (u: mut Unstable)->truncate_and_append(ents: []raftpb::Entry, logger: mut Logger) {
+    let from_index: u64 = ents[0].get_index()
+    if from_index == u.offset + u64(u.entries.len()) {
+        // fromIndex is the next index in the u.entries, so append directly.
+        u.entries->append(ents.clone())
+    } else if from_index <= u.offset {
+        logger->info("replace the unstable entries from index ${from_index}")
+        // The log is being truncated to before our current offset
+        // portion, so set the offset and replace the entries.
+        u.entries = ents.clone()
+        u.offset = from_index
+        u.offset_in_progress = u.offset
+    } else {
+        // Truncate to fromIndex (exclusive), and append the new entries.
+        logger->info("truncate the unstable entries before index ${from_index}")
+        u.must_check_out_of_bounds(u.offset, from_index)
+        u.entries->keep_first(usize(from_index - u.offset))
+        u.entries->append(ents.clone())
+        // Only in-progress entries before fromIndex are still considered to be
+        // in-progress.
+        u.offset_in_progress = math::min(u.offset_in_progress, from_index)
+    }
+}
+
+// slice returns the entries from the unstable log with indexes in the range
+// [lo, hi). The entire range must be stored in the unstable log or the method
+// will panic.
+fn (u: Unstable).slice(lo: u64, hi: u64) []raftpb::Entry in u {
+    u.must_check_out_of_bounds(lo, hi)
+    return u.entries[usize(lo - u.offset)..<usize(hi - u.offset)]
+}
+
+// u.offset <= lo <= hi <= u.offset+len(u.entries)
+fn (u: Unstable).must_check_out_of_bounds(lo: u64, hi: u64) {
+    if lo > hi {
+        panic("invalid unstable.slice ${lo} > ${hi}")
+    }
+    let upper: u64 = u.offset + u64(u.entries.len())
+    if lo < u.offset || hi > upper {
+        panic("unstable.slice[${lo},${hi}) out of bound [${u.offset},${upper}]")
+    }
+}
