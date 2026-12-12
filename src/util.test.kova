@@ -33,8 +33,8 @@ test "TestDescribeEntry" {
         type: raftpb::EntryType.Normal,
         data: bytes("hello\x00world"),
     }
-    testing::expect_eq(describe_entry(e, null), "1/2 EntryNormal \"hello\\x00world\"")
-    testing::expect_eq(describe_entry(e, test_formatter), "1/2 EntryNormal HELLO\x00WORLD")
+    testing::expect_equal(describe_entry(e, null), "1/2 EntryNormal \"hello\\x00world\"")
+    testing::expect_equal(describe_entry(e, test_formatter), "1/2 EntryNormal HELLO\x00WORLD")
 }
 
 test "TestDescribeSnapshot" {
@@ -52,14 +52,14 @@ test "TestDescribeSnapshot" {
         },
         ..
     }
-    testing::expect_eq(
+    testing::expect_equal(
         describe_snapshot(snap),
         "Index:5 Term:2 ConfState:Voters:[1 2] VotersOutgoing:[1 3] Learners:[4] LearnersNext:[3] AutoLeave:true",
     )
 
     let empty: String = "Index:0 Term:0 ConfState:Voters:[] VotersOutgoing:[] Learners:[] LearnersNext:[] AutoLeave:false"
-    testing::expect_eq(describe_snapshot(raftpb::Snapshot.new()), empty)
-    testing::expect_eq(
+    testing::expect_equal(describe_snapshot(raftpb::Snapshot.new()), empty)
+    testing::expect_equal(
         describe_conf_state(raftpb::ConfState.new()),
         "Voters:[] VotersOutgoing:[] Learners:[] LearnersNext:[] AutoLeave:false",
     )
@@ -73,7 +73,7 @@ test "TestDescribeSnapshot" {
     md.index = 5
     md.term = 2
     m.snapshot = raftpb::Snapshot{ metadata: own md, .. }
-    testing::expect_eq(
+    testing::expect_equal(
         describe_message(m, null),
         "1->2 MsgSnap Term:2 Log:0/0\n  Snapshot: Index:5 Term:2 ConfState:Voters:[] VotersOutgoing:[] Learners:[] LearnersNext:[] AutoLeave:false",
     )
@@ -109,7 +109,7 @@ test "TestLimitSize" {
     ]
     for tt in tests {
         let got: []raftpb::Entry = limit_size(ents, tt.max_size)
-        testing::expect_eq(got.clone(), tt.want)
+        testing::expect_equal(got.clone(), tt.want)
         let size: EntryEncodingSize = ents_size(got)
         testing::expect(got.len() == 1 || size <= tt.max_size)
     }
@@ -188,7 +188,7 @@ test "TestIsResponseMsg" {
 
 test "TestPayloadSizeOfEmptyEntry" {
     let e = raftpb::Entry{ data: null, .. }
-    testing::expect_eq(payload_size(e), 0)
+    testing::expect_equal(payload_size(e), 0)
 }
 
 fn msg(from: u64, to: u64, t: raftpb::MessageType, term: u64) raftpb::Message {
@@ -208,7 +208,7 @@ test "describe message: targets, reject, commit, vote, entries and responses" {
     var vote: raftpb::Message = msg(1, 3, raftpb::MessageType.MsgVoteResp, 2)
     vote.reject = true
     vote.reject_hint = 0
-    testing::expect_eq(
+    testing::expect_equal(
         describe_message(vote, null),
         "1->3 MsgVoteResp Term:2 Log:0/0 Rejected (Hint: 0)",
     )
@@ -219,7 +219,7 @@ test "describe message: targets, reject, commit, vote, entries and responses" {
     app.commit = 18
     app.entries->push(entry(6, 20, "prop_6_20"))
     app.entries->push(entry(8, 21, ""))
-    testing::expect_eq(describe_message(app, null), """
+    testing::expect_equal(describe_message(app, null), """
         1->2 MsgApp Term:8 Log:6/19 Commit:18 Entries:[
           6/20 EntryNormal "prop_6_20"
           8/21 EntryNormal ""
@@ -235,7 +235,7 @@ test "describe message: targets, reject, commit, vote, entries and responses" {
     append.commit = 10
     append.vote = 1
     append.responses->push(msg(1, 1, raftpb::MessageType.MsgVoteResp, 1))
-    testing::expect_eq(describe_message(append, null), """
+    testing::expect_equal(describe_message(append, null), """
         1->AppendThread MsgStorageAppend Term:1 Log:0/0 Commit:10 Vote:1 Responses:[
           1->1 MsgVoteResp Term:1 Log:0/0
         ]
@@ -251,7 +251,7 @@ test "describe message: targets, reject, commit, vote, entries and responses" {
     )
     apply_resp.entries->push(entry(1, 11, ""))
     apply.responses->push(own apply_resp)
-    testing::expect_eq(describe_message(apply, null), """
+    testing::expect_equal(describe_message(apply, null), """
         1->ApplyThread MsgStorageApply Term:0 Log:0/0 Entries:[1/11 EntryNormal ""] Responses:[
           ApplyThread->1 MsgStorageApplyResp Term:0 Log:0/0 Entries:[1/11 EntryNormal ""]
         ]
@@ -262,7 +262,7 @@ test "describe message: targets, reject, commit, vote, entries and responses" {
     inner.entries->push(entry(1, 1, "a"))
     inner.entries->push(entry(1, 2, "b"))
     outer.responses->push(own inner)
-    testing::expect_eq(describe_message(outer, null), """
+    testing::expect_equal(describe_message(outer, null), """
         None->1a MsgStorageAppend Term:0 Log:0/0 Responses:[
           1->2 MsgApp Term:1 Log:0/0 Entries:[
             1/1 EntryNormal "a"
@@ -313,7 +313,7 @@ test "describe message and ready: every field, nested" {
     top.snapshot = snap.clone()
     top.responses->push(own mid)
     top.responses->push(msg(1, NONE, raftpb::MessageType.MsgHup, 0))
-    testing::expect_eq(describe_message(top, null), """
+    testing::expect_equal(describe_message(top, null), """
         ff->AppendThread MsgStorageAppend Term:5 Log:4/6 Rejected (Hint: 9) Commit:6 Vote:2 Entries:[5/7 EntryConfChangeV2 l12]
           Snapshot: Index:7 Term:3 ConfState:Voters:[1 2 3] VotersOutgoing:[] Learners:[4] LearnersNext:[] AutoLeave:false Responses:[
           2->ApplyThread MsgSnap Term:5 Log:0/0 Entries:[
@@ -332,7 +332,7 @@ test "describe message and ready: every field, nested" {
     rd.read_states->push(ReadState{ index: 1, request_ctx: List<u8>.new() })
     rd.messages->push(own deep)
     rd.hard_state = raftpb::HardState{ vote: 1, .. }
-    testing::expect_eq(rd.describe(null), """
+    testing::expect_equal(rd.describe(null), """
         Ready MustSync=false:
         HardState Term:0 Vote:1 Commit:0
         ReadStates [{1 []}]
@@ -396,18 +396,18 @@ test "describe entry: conf changes" {
             type: raftpb::EntryType.ConfChange,
             data: tt.data.clone(),
         }
-        testing::expect_eq(describe_entry(e, null), "1/4 EntryConfChange ${tt.v1}")
+        testing::expect_equal(describe_entry(e, null), "1/4 EntryConfChange ${tt.v1}")
         e.type = raftpb::EntryType.ConfChangeV2
         if tt.v2 == "" {
-            testing::expect_eq(describe_entry(e, null), "1/4 EntryConfChangeV2")
+            testing::expect_equal(describe_entry(e, null), "1/4 EntryConfChangeV2")
         } else {
-            testing::expect_eq(describe_entry(e, null), "1/4 EntryConfChangeV2 ${tt.v2}")
+            testing::expect_equal(describe_entry(e, null), "1/4 EntryConfChangeV2 ${tt.v2}")
         }
     }
 }
 
 test "describe ready" {
-    testing::expect_eq(Ready.new().describe(null), "<empty Ready>")
+    testing::expect_equal(Ready.new().describe(null), "<empty Ready>")
 
     var rd = Ready.new()
     rd.soft_state = SoftState{ lead: 1, raft_state: StateType.Follower }
@@ -426,7 +426,7 @@ test "describe ready" {
     append.responses->push(own resp)
     rd.messages->push(own append)
     rd.messages->push(msg(1, 2, raftpb::MessageType.MsgApp, 1))
-    testing::expect_eq(rd.describe(null), """
+    testing::expect_equal(rd.describe(null), """
         Ready MustSync=false:
         Lead:1 State:StateFollower
         HardState Term:1 Vote:1 Commit:11
@@ -452,7 +452,7 @@ test "describe ready" {
     snap.metadata.term = 1
     snap.metadata.conf_state.voters = List<u64>.from([1, 2])
     rd2.snapshot = own snap
-    testing::expect_eq(rd2.describe(test_formatter), """
+    testing::expect_equal(rd2.describe(test_formatter), """
         Ready MustSync=true:
         ReadStates [{3 [97 98]} {4 []}]
         Entries:
@@ -463,15 +463,15 @@ test "describe ready" {
 }
 
 test "describe hard state and soft state" {
-    testing::expect_eq(
+    testing::expect_equal(
         describe_hard_state(raftpb::HardState{ term: 2, commit: 4, .. }),
         "Term:2 Commit:4",
     )
-    testing::expect_eq(
+    testing::expect_equal(
         describe_hard_state(raftpb::HardState{ term: 2, vote: 2, commit: 4 }),
         "Term:2 Vote:2 Commit:4",
     )
-    testing::expect_eq(
+    testing::expect_equal(
         SoftState{ lead: 0, raft_state: StateType.PreCandidate }.describe(),
         "Lead:0 State:StatePreCandidate",
     )
@@ -490,30 +490,30 @@ test "describe conf change" {
         raftpb::ConfChangeSingle{ type: raftpb::ConfChangeType.RemoveNode, node_id: 3 },
     )
     cc.context = bytes("ctx\n")
-    testing::expect_eq(
+    testing::expect_equal(
         describe_conf_change(raftpb::ConfChangeI.V2{ cc: cc }),
         "transition:ConfChangeTransitionJointExplicit changes:{type:ConfChangeAddNode node_id:2} changes:{type:ConfChangeRemoveNode node_id:3} context:\"ctx\\n\"",
     )
     let v1 = raftpb::ConfChange{ type: raftpb::ConfChangeType.AddLearnerNode, node_id: 4, .. }
-    testing::expect_eq(
+    testing::expect_equal(
         describe_conf_change(raftpb::ConfChangeI.V1{ cc: v1 }),
         "transition:ConfChangeTransitionAuto changes:{type:ConfChangeAddLearnerNode node_id:4}",
     )
 }
 
 test "state type" {
-    testing::expect_eq("${StateType.Follower}", "StateFollower")
-    testing::expect_eq("${StateType.Candidate}", "StateCandidate")
-    testing::expect_eq("${StateType.Leader}", "StateLeader")
-    testing::expect_eq(StateType.PreCandidate.marshal_json(), "\"StatePreCandidate\"")
+    testing::expect_equal("${StateType.Follower}", "StateFollower")
+    testing::expect_equal("${StateType.Candidate}", "StateCandidate")
+    testing::expect_equal("${StateType.Leader}", "StateLeader")
+    testing::expect_equal(StateType.PreCandidate.marshal_json(), "\"StatePreCandidate\"")
 }
 
 test "vote response type" {
-    testing::expect_eq(
+    testing::expect_equal(
         vote_resp_msg_type(raftpb::MessageType.MsgVote),
         raftpb::MessageType.MsgVoteResp,
     )
-    testing::expect_eq(
+    testing::expect_equal(
         vote_resp_msg_type(raftpb::MessageType.MsgPreVote),
         raftpb::MessageType.MsgPreVoteResp,
     )
@@ -527,20 +527,20 @@ test "vote response type of a non-vote message" panics "not a vote message: MsgA
 }
 
 test "quote as Go's %q" {
-    testing::expect_eq(quote(""), "\"\"")
-    testing::expect_eq(quote("prop_1"), "\"prop_1\"")
-    testing::expect_eq(quote("\"foo\""), "\"\\\"foo\\\"\"")
-    testing::expect_eq(
+    testing::expect_equal(quote(""), "\"\"")
+    testing::expect_equal(quote("prop_1"), "\"prop_1\"")
+    testing::expect_equal(quote("\"foo\""), "\"\\\"foo\\\"\"")
+    testing::expect_equal(
         quote("a\\b\x07\x08\x0c\n\r\t\x0b\x00\x1f\x7f"),
         "\"a\\\\b\\a\\b\\f\\n\\r\\t\\v\\x00\\x1f\\x7f\"",
     )
-    testing::expect_eq(quote("héllo 世界 😀"), "\"héllo 世界 😀\"")
-    testing::expect_eq(
+    testing::expect_equal(quote("héllo 世界 😀"), "\"héllo 世界 😀\"")
+    testing::expect_equal(
         quote("\xc2\x80\xc2\xa0\xe2\x80\xa8\xef\xbb\xbf\xf3\xb0\x80\x80"),
         "\"\\u0080\\u00a0\\u2028\\ufeff\\U000f0000\"",
     )
-    testing::expect_eq(quote("\u{600}\u{e0001}"), "\"\\u0600\\U000e0001\"")
-    testing::expect_eq(
+    testing::expect_equal(quote("\u{600}\u{e0001}"), "\"\\u0600\\U000e0001\"")
+    testing::expect_equal(
         quote("\xff\xe2\x82a\xed\xa0\x80\xc0\x80\xef\xbf\xbd"),
         "\"\\xff\\xe2\\x82a\\xed\\xa0\\x80\\xc0\\x80\xef\xbf\xbd\"",
     )
@@ -552,8 +552,8 @@ test "payloads size sums data lengths only" {
         raftpb::Entry{ term: 1, index: 2, data: bytes("abc"), .. },
         raftpb::Entry{ term: 9, index: 3, data: bytes("de"), .. },
     ])
-    testing::expect_eq(payloads_size(ents), 5)
-    testing::expect_eq(payloads_size(ents[..<1]), 0)
+    testing::expect_equal(payloads_size(ents), 5)
+    testing::expect_equal(payloads_size(ents[..<1]), 0)
 }
 
 test "conf states equivalent up to order" {

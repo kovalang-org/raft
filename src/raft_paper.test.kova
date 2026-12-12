@@ -51,8 +51,8 @@ fn (state: StateType).test_update_term_from_message() {
     m.term = 2
     if r->step(m).error != null {}
 
-    testing::expect_eq(r.term, 2)
-    testing::expect_eq(r.state, StateType.Follower)
+    testing::expect_equal(r.term, 2)
+    testing::expect_equal(r.state, StateType.Follower)
 }
 
 test "TestRejectStaleTermMessage" {
@@ -78,7 +78,7 @@ test "TestStartAsFollower" {
         1,
         new_test_memory_storage([with_peers([1, 2, 3])]),
     )
-    testing::expect_eq(r.state, StateType.Follower)
+    testing::expect_equal(r.state, StateType.Follower)
 }
 
 test "TestLeaderBcastBeat" {
@@ -108,7 +108,7 @@ test "TestLeaderBcastBeat" {
         m.commit = 0
         want->push(own m)
     }
-    testing::expect_eq(msgs, want)
+    testing::expect_equal(msgs, want)
 }
 
 test "TestFollowerStartElection" {
@@ -138,8 +138,8 @@ fn (state: StateType).test_nonleader_start_election() {
     }
     r->advance_messages_after_append()
 
-    testing::expect_eq(r.term, 2)
-    testing::expect_eq(r.state, StateType.Candidate)
+    testing::expect_equal(r.term, 2)
+    testing::expect_equal(r.state, StateType.Candidate)
     testing::expect(r.trk.votes.get(r.id) ?? false)
 
     var msgs: List<raftpb::Message> = r->read_messages()
@@ -152,7 +152,7 @@ fn (state: StateType).test_nonleader_start_election() {
         m.log_term = 0
         want->push(own m)
     }
-    testing::expect_eq(msgs, want)
+    testing::expect_equal(msgs, want)
 }
 
 struct Vote {
@@ -428,8 +428,8 @@ test "TestLeaderStartReplication" {
 
     if r->step(new_prop(1, 1, "some data")).error != null {}
 
-    testing::expect_eq(r.raft_log.last_index(), li + 1)
-    testing::expect_eq(r.raft_log.committed, li)
+    testing::expect_equal(r.raft_log.last_index(), li + 1)
+    testing::expect_equal(r.raft_log.committed, li)
     var msgs: List<raftpb::Message> = r->read_messages()
     msgs->sort_by(message_less)
     let wents = List<raftpb::Entry>.from([
@@ -445,8 +445,8 @@ test "TestLeaderStartReplication" {
         m.commit = li
         want->push(own m)
     }
-    testing::expect_eq(msgs, want)
-    testing::expect_eq(r.raft_log.next_unstable_ents().clone(), wents)
+    testing::expect_equal(msgs, want)
+    testing::expect_equal(r.raft_log.next_unstable_ents().clone(), wents)
 }
 
 test "TestLeaderCommitEntry" {
@@ -466,8 +466,8 @@ test "TestLeaderCommitEntry" {
         if r->step(accept_and_reply(m)).error != null {}
     }
 
-    testing::expect_eq(r.raft_log.committed, li + 1)
-    testing::expect_eq(
+    testing::expect_equal(r.raft_log.committed, li + 1)
+    testing::expect_equal(
         r.raft_log.next_committed_ents(true),
         List<raftpb::Entry>.from([
             raftpb::Entry{ term: 1, index: li + 1, data: List<u8>.from("some data"), .. },
@@ -476,9 +476,9 @@ test "TestLeaderCommitEntry" {
     var msgs: List<raftpb::Message> = r->read_messages()
     msgs->sort_by(message_less)
     for i, m in msgs {
-        testing::expect_eq(m.get_to(), u64(i + 2))
-        testing::expect_eq(m.get_type(), raftpb::MessageType.MsgApp)
-        testing::expect_eq(m.get_commit(), li + 1)
+        testing::expect_equal(m.get_to(), u64(i + 2))
+        testing::expect_equal(m.get_type(), raftpb::MessageType.MsgApp)
+        testing::expect_equal(m.get_commit(), li + 1)
     }
 }
 
@@ -613,7 +613,7 @@ test "TestFollowerCommitEntry" {
         m.commit = tt.commit
         if r->step(m).error != null {}
 
-        testing::expect_eq(r.raft_log.committed, tt.commit)
+        testing::expect_equal(r.raft_log.committed, tt.commit)
         let got: List<raftpb::Entry> = r.raft_log.next_committed_ents(true)
         if got != tt.ents[..<usize(tt.commit)] {
             panic("#${i}: ents ${got:?}, want the first ${tt.commit} of ${tt.ents:?}")

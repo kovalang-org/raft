@@ -36,7 +36,7 @@ const LVL_NAMES: [6]raft::LogLevel = [
 pub fn (env: mut InteractionEnv)->log_level(name: String) !EnvError {
     env->flush_logs()
     for lvl in LVL_NAMES {
-        if ascii::eq_ignore_case("${lvl}", name) {
+        if ascii::equal_ignore_case("${lvl}", name) {
             env.output.lvl = lvl
             return
         }

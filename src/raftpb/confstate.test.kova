@@ -67,6 +67,6 @@ test "TestConfState_Equivalent" {
     for tc in test_cases {
         let cs: ConfState = ensure_conf_state(tc.cs.clone())
         let cs2: ConfState = ensure_conf_state(tc.cs2.clone())
-        testing::expect_eq(cs.equivalent(cs2).error == null, tc.ok)
+        testing::expect_equal(cs.equivalent(cs2).error == null, tc.ok)
     }
 }

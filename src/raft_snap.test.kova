@@ -47,7 +47,7 @@ test "TestSendingSnapshotSetPendingSnapshot" {
     m.index = sm.trk.progress.at(2).next - 1
     m.reject = true
     if sm->step(m).error != null {}
-    testing::expect_eq(sm.trk.progress.at(2).pending_snapshot, 11)
+    testing::expect_equal(sm.trk.progress.at(2).pending_snapshot, 11)
 }
 
 test "TestPendingSnapshotPauseReplication" {
@@ -56,7 +56,7 @@ test "TestPendingSnapshotPauseReplication" {
     sm.trk.progress->at(2)->become_snapshot(11)
 
     if sm->step(new_prop(1, 1, "somedata")).error != null {}
-    testing::expect_eq(sm->read_messages().len(), 0)
+    testing::expect_equal(sm->read_messages().len(), 0)
 }
 
 test "TestSnapshotFailure" {
@@ -65,8 +65,8 @@ test "TestSnapshotFailure" {
     var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgSnapStatus)
     m.reject = true
     if sm->step(m).error != null {}
-    testing::expect_eq(sm.trk.progress.at(2).pending_snapshot, 0)
-    testing::expect_eq(sm.trk.progress.at(2).next, 1)
+    testing::expect_equal(sm.trk.progress.at(2).pending_snapshot, 0)
+    testing::expect_equal(sm.trk.progress.at(2).next, 1)
     testing::expect(sm.trk.progress.at(2).msg_app_flow_paused)
 }
 
@@ -76,8 +76,8 @@ test "TestSnapshotSucceed" {
     var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgSnapStatus)
     m.reject = false
     if sm->step(m).error != null {}
-    testing::expect_eq(sm.trk.progress.at(2).pending_snapshot, 0)
-    testing::expect_eq(sm.trk.progress.at(2).next, 12)
+    testing::expect_equal(sm.trk.progress.at(2).pending_snapshot, 0)
+    testing::expect_equal(sm.trk.progress.at(2).next, 12)
     testing::expect(sm.trk.progress.at(2).msg_app_flow_paused)
 }
 
@@ -87,7 +87,7 @@ test "TestSnapshotAbort" {
     var m: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgAppResp)
     m.index = 11
     if sm->step(m).error != null {}
-    testing::expect_eq(sm.trk.progress.at(2).pending_snapshot, 0)
-    testing::expect_eq(sm.trk.progress.at(2).next, 13)
-    testing::expect_eq(sm.trk.progress.at(2).inflights.count(), 1)
+    testing::expect_equal(sm.trk.progress.at(2).pending_snapshot, 0)
+    testing::expect_equal(sm.trk.progress.at(2).next, 13)
+    testing::expect_equal(sm.trk.progress.at(2).inflights.count(), 1)
 }

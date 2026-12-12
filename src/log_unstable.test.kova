@@ -73,8 +73,8 @@ test "TestUnstableMaybeFirstIndex" {
             ..
         }
         let i: ?u64 = u.maybe_first_index()
-        testing::expect_eq(i != null, tt.wok)
-        testing::expect_eq(i ?? 0, tt.windex)
+        testing::expect_equal(i != null, tt.wok)
+        testing::expect_equal(i ?? 0, tt.windex)
     }
 }
 
@@ -111,8 +111,8 @@ test "TestMaybeLastIndex" {
             ..
         }
         let i: ?u64 = u.maybe_last_index()
-        testing::expect_eq(i != null, tt.wok)
-        testing::expect_eq(i ?? 0, tt.windex)
+        testing::expect_equal(i != null, tt.wok)
+        testing::expect_equal(i ?? 0, tt.windex)
     }
 }
 
@@ -216,8 +216,8 @@ test "TestUnstableMaybeTerm" {
             ..
         }
         let term: ?u64 = u.maybe_term(tt.index)
-        testing::expect_eq(term != null, tt.wok)
-        testing::expect_eq(term ?? 0, tt.wterm)
+        testing::expect_equal(term != null, tt.wok)
+        testing::expect_equal(term ?? 0, tt.wterm)
     }
 }
 
@@ -232,10 +232,10 @@ test "TestUnstableRestore" {
     let s: raftpb::Snapshot = snap_of(6, 2)
     u->restore(s)
 
-    testing::expect_eq(u.offset, s.metadata.get_index() + 1)
-    testing::expect_eq(u.offset_in_progress, s.metadata.get_index() + 1)
-    testing::expect_eq(u.entries.len(), 0)
-    testing::expect_eq(u.snapshot, s)
+    testing::expect_equal(u.offset, s.metadata.get_index() + 1)
+    testing::expect_equal(u.offset_in_progress, s.metadata.get_index() + 1)
+    testing::expect_equal(u.entries.len(), 0)
+    testing::expect_equal(u.snapshot, s)
     testing::expect(!u.snapshot_in_progress)
 }
 
@@ -274,7 +274,7 @@ test "TestUnstableNextEntries" {
             offset_in_progress: tt.offset_in_progress,
             ..
         }
-        testing::expect_eq(u.next_entries().clone(), tt.wentries)
+        testing::expect_equal(u.next_entries().clone(), tt.wentries)
     }
 }
 
@@ -306,7 +306,7 @@ test "TestUnstableNextSnapshot" {
             snapshot_in_progress: tt.snapshot_in_progress,
             ..
         }
-        testing::expect_eq(u.next_snapshot(), tt.wsnapshot)
+        testing::expect_equal(u.next_snapshot(), tt.wsnapshot)
     }
 }
 
@@ -364,8 +364,8 @@ test "TestUnstableAcceptInProgress" {
             ..
         }
         u->accept_in_progress()
-        testing::expect_eq(u.offset_in_progress, tt.woffset_in_progress)
-        testing::expect_eq(u.snapshot_in_progress, tt.wsnapshot_in_progress)
+        testing::expect_equal(u.offset_in_progress, tt.woffset_in_progress)
+        testing::expect_equal(u.snapshot_in_progress, tt.wsnapshot_in_progress)
     }
 }
 
@@ -431,9 +431,9 @@ test "TestUnstableStableTo" {
         }
         var logger = Logger.new()
         u->stable_to(EntryId{ term: tt.term, index: tt.index }, mut logger)
-        testing::expect_eq(u.offset, tt.woffset)
-        testing::expect_eq(u.offset_in_progress, tt.woffset_in_progress)
-        testing::expect_eq(u.entries.len(), tt.wlen)
+        testing::expect_equal(u.offset, tt.woffset)
+        testing::expect_equal(u.offset_in_progress, tt.woffset_in_progress)
+        testing::expect_equal(u.entries.len(), tt.wlen)
     }
 }
 
@@ -560,8 +560,8 @@ test "TestUnstableTruncateAndAppend" {
         }
         var logger = Logger.new()
         u->truncate_and_append(tt.toappend, mut logger)
-        testing::expect_eq(u.offset, tt.woffset)
-        testing::expect_eq(u.offset_in_progress, tt.woffset_in_progress)
-        testing::expect_eq(u.entries, tt.wentries)
+        testing::expect_equal(u.offset, tt.woffset)
+        testing::expect_equal(u.offset_in_progress, tt.woffset_in_progress)
+        testing::expect_equal(u.entries, tt.wentries)
     }
 }

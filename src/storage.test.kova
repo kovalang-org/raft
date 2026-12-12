@@ -56,9 +56,9 @@ test "TestStorageTerm" {
     for tt in tests {
         let s: MemoryStorage = storage_of(ents)
         let term: u64!StorageError = s.term(tt.i)
-        testing::expect_eq(term.error, tt.werr)
+        testing::expect_equal(term.error, tt.werr)
         if term.error == null {
-            testing::expect_eq(term, tt.wterm)
+            testing::expect_equal(term, tt.wterm)
         }
     }
 }
@@ -148,9 +148,9 @@ test "TestStorageEntries" {
     for tt in tests {
         let s: MemoryStorage = storage_of(ents)
         let entries: List<raftpb::Entry>!StorageError = s.entries(tt.lo, tt.hi, tt.maxsize)
-        testing::expect_eq(entries.error, tt.werr)
+        testing::expect_equal(entries.error, tt.werr)
         if entries.error == null {
-            testing::expect_eq(entries, tt.wentries)
+            testing::expect_equal(entries, tt.wentries)
         }
     }
 }
@@ -158,19 +158,19 @@ test "TestStorageEntries" {
 test "TestStorageLastIndex" {
     var s: MemoryStorage = storage_of(from_index(3).terms([3, 4, 5]))
 
-    testing::expect_eq(try s.last_index(), 5)
+    testing::expect_equal(try s.last_index(), 5)
 
     try s->append(from_index(6).terms([5]))
-    testing::expect_eq(try s.last_index(), 6)
+    testing::expect_equal(try s.last_index(), 6)
 }
 
 test "TestStorageFirstIndex" {
     var s: MemoryStorage = storage_of(from_index(3).terms([3, 4, 5]))
 
-    testing::expect_eq(try s.first_index(), 4)
+    testing::expect_equal(try s.first_index(), 4)
 
     try s->compact(4)
-    testing::expect_eq(try s.first_index(), 5)
+    testing::expect_equal(try s.first_index(), 5)
 }
 
 struct StorageCompactCase {
@@ -192,10 +192,10 @@ test "TestStorageCompact" {
     for tt in tests {
         var s: MemoryStorage = storage_of(ents)
         let r: !StorageError = s->compact(tt.i)
-        testing::expect_eq(r.error, tt.werr)
-        testing::expect_eq(s.ents[0].get_index(), tt.windex)
-        testing::expect_eq(s.ents[0].get_term(), tt.wterm)
-        testing::expect_eq(s.ents.len(), tt.wlen)
+        testing::expect_equal(r.error, tt.werr)
+        testing::expect_equal(s.ents[0].get_index(), tt.windex)
+        testing::expect_equal(s.ents[0].get_term(), tt.wterm)
+        testing::expect_equal(s.ents.len(), tt.wlen)
     }
 }
 
@@ -206,7 +206,7 @@ test "TestStorageCreateSnapshot" {
     for i in [u64(4), 5] {
         var s: MemoryStorage = storage_of(ents)
         let snap: raftpb::Snapshot = try s->create_snapshot(i, cs, List<u8>.from("data"))
-        testing::expect_eq(snap, snap_at(i, i, voters_123()))
+        testing::expect_equal(snap, snap_at(i, i, voters_123()))
     }
 }
 
@@ -250,7 +250,7 @@ test "TestStorageAppend" {
     for tt in tests {
         var s: MemoryStorage = storage_of(ents)
         try s->append(tt.entries)
-        testing::expect_eq(s.ents, tt.wentries)
+        testing::expect_equal(s.ents, tt.wentries)
     }
 }
 

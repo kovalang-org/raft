@@ -85,6 +85,6 @@ test "TestDescribe" {
 
     for tc in test_cases {
         let actual_result: String = tc.c.describe(tc.indexer)
-        testing::expect_eq(actual_result, tc.expected_result)
+        testing::expect_equal(actual_result, tc.expected_result)
     }
 }

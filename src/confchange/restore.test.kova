@@ -70,7 +70,7 @@ fn check_restore(cs: raftpb::ConfState) {
     sorted.learners_next->sort()
 
     let cs2: raftpb::ConfState = trk.conf_state()
-    testing::expect_eq(sorted, cs2)
+    testing::expect_equal(sorted, cs2)
     let e: !raftpb::NotEquivalent = sorted.equivalent(cs2)
     if e.error != null {
         panic("${e.error}")

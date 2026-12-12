@@ -38,7 +38,7 @@ test "TestInflightsAdd" {
         ),
         ..
     }
-    testing::expect_eq(ins, want_in)
+    testing::expect_equal(ins, want_in)
 
     for i in 5..<10 {
         ins->add(u64(i), u64(100 + i))
@@ -55,7 +55,7 @@ test "TestInflightsAdd" {
         ),
         ..
     }
-    testing::expect_eq(ins, want_in2)
+    testing::expect_equal(ins, want_in2)
 
     var in2 = Inflights{
         start: 5,
@@ -79,7 +79,7 @@ test "TestInflightsAdd" {
         ),
         ..
     }
-    testing::expect_eq(in2, want_in21)
+    testing::expect_equal(in2, want_in21)
 
     for i in 5..<10 {
         in2->add(u64(i), u64(100 + i))
@@ -96,7 +96,7 @@ test "TestInflightsAdd" {
         ),
         ..
     }
-    testing::expect_eq(in2, want_in22)
+    testing::expect_equal(in2, want_in22)
 }
 
 test "TestInflightFreeTo" {
@@ -118,7 +118,7 @@ test "TestInflightFreeTo" {
         ),
         ..
     }
-    testing::expect_eq(ins, want_in0)
+    testing::expect_equal(ins, want_in0)
 
     ins->free_le(4)
 
@@ -133,7 +133,7 @@ test "TestInflightFreeTo" {
         ),
         ..
     }
-    testing::expect_eq(ins, want_in)
+    testing::expect_equal(ins, want_in)
 
     ins->free_le(8)
 
@@ -148,7 +148,7 @@ test "TestInflightFreeTo" {
         ),
         ..
     }
-    testing::expect_eq(ins, want_in2)
+    testing::expect_equal(ins, want_in2)
 
     for i in 10..<15 {
         ins->add(u64(i), u64(100 + i))
@@ -167,7 +167,7 @@ test "TestInflightFreeTo" {
         ),
         ..
     }
-    testing::expect_eq(ins, want_in3)
+    testing::expect_equal(ins, want_in3)
 
     ins->free_le(14)
 
@@ -181,7 +181,7 @@ test "TestInflightFreeTo" {
         ),
         ..
     }
-    testing::expect_eq(ins, want_in4)
+    testing::expect_equal(ins, want_in4)
 }
 
 fn inflights_full(size: usize, max_bytes: u64, full_at: usize, free_le: u64, again_at: usize) {
@@ -247,10 +247,10 @@ test "TestInflightsReset" {
         }
         ins->free_le(index - 2)
         testing::expect(!ins.full())
-        testing::expect_eq(ins.count(), 2)
+        testing::expect_equal(ins.count(), 2)
     }
     ins->free_le(index)
-    testing::expect_eq(ins.count(), 0)
+    testing::expect_equal(ins.count(), 0)
 }
 
 fn inflights_buffer(indices: []u64, sizes: []u64) List<Inflight> {

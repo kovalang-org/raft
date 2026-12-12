@@ -69,7 +69,7 @@ test "TestConfChangeDataDriven/zero" (io: std::Io) {
 }
 
 test "TestConfChangeDataDriven: a test per testdata file" (io: std::Io) {
-    testing::expect_eq(try datadriven::files("testdata", io), List<String>.from(TESTDATA_FILES))
+    testing::expect_equal(try datadriven::files("testdata", io), List<String>.from(TESTDATA_FILES))
 }
 
 fn run_file(name: String, io: std::Io) !std::IoError {

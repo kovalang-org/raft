@@ -68,14 +68,14 @@ fn (c: mut Changer)->run_with_joint(ccs: []raftpb::ConfChangeSingle) !ChangeErro
     let r: Changed = try c.enter_joint(false, ccs)
     var r2a: Changed = try c.enter_joint(true, ccs)
     r2a.config.auto_leave = false
-    testing::expect_eq(r, r2a)
+    testing::expect_equal(r, r2a)
     c.tracker.config = r.config.clone()
     c.tracker.progress = r.progress.clone()
     let r2b: Changed = try c.leave_joint()
     c.tracker.config = r.config.clone()
     c.tracker.progress = r.progress.clone()
     let r3: Changed = try c.leave_joint()
-    testing::expect_eq(r3, r2b)
+    testing::expect_equal(r3, r2b)
     c.tracker.config = own r3.config
     c.tracker.progress = own r3.progress
 }

@@ -72,7 +72,7 @@ test "TestFindConflict" {
         var logger = Logger.new()
         var raft_log: RaftLog<MemoryStorage> = new_log(MemoryStorage.new())
         raft_log->append(previous_ents, mut logger)
-        testing::expect_eq(raft_log.find_conflict(tt.ents, mut logger), tt.wconflict)
+        testing::expect_equal(raft_log.find_conflict(tt.ents, mut logger), tt.wconflict)
     }
 }
 
@@ -136,8 +136,8 @@ test "TestFindConflictByTerm" {
         l->append(tt.ents[1..], mut logger)
 
         let got: EntryId = l.find_conflict_by_term(tt.index, tt.term)
-        testing::expect_eq(got.index, tt.want)
-        testing::expect_eq(got.term, l.zero_term_on_out_of_bounds(got.index))
+        testing::expect_equal(got.index, tt.want)
+        testing::expect_equal(got.term, l.zero_term_on_out_of_bounds(got.index))
     }
 }
 
@@ -164,7 +164,7 @@ test "TestIsUpToDate" {
         IsUpToDateCase{ last_index: last + 1, term: 3, w_up_to_date: true },
     ]
     for tt in tests {
-        testing::expect_eq(
+        testing::expect_equal(
             raft_log.is_up_to_date(EntryId{ term: tt.term, index: tt.last_index }),
             tt.w_up_to_date,
         )
@@ -211,9 +211,9 @@ test "TestAppend" {
         var storage = MemoryStorage.new()
         try storage->append(previous_ents)
         var raft_log: RaftLog<MemoryStorage> = new_log(own storage)
-        testing::expect_eq(raft_log->append(tt.ents, mut logger), tt.windex)
-        testing::expect_eq(try raft_log.entries(1, NO_LIMIT), tt.wents)
-        testing::expect_eq(raft_log.unstable.offset, tt.wunstable)
+        testing::expect_equal(raft_log->append(tt.ents, mut logger), tt.windex)
+        testing::expect_equal(try raft_log.entries(1, NO_LIMIT), tt.wents)
+        testing::expect_equal(raft_log.unstable.offset, tt.wunstable)
     }
 }
 
@@ -261,16 +261,16 @@ fn (tt: MaybeAppendCase).run() !StorageError {
     raft_log.committed = COMMIT
 
     let glasti: ?u64 = raft_log->maybe_append(app, tt.committed, mut logger)
-    testing::expect_eq(glasti ?? 0, tt.wlasti)
-    testing::expect_eq(glasti != null, tt.wappend)
-    testing::expect_eq(raft_log.committed, tt.wcommit)
+    testing::expect_equal(glasti ?? 0, tt.wlasti)
+    testing::expect_equal(glasti != null, tt.wappend)
+    testing::expect_equal(raft_log.committed, tt.wcommit)
     if glasti != null && tt.ents.len() != 0 {
         let gents: List<raftpb::Entry> = try raft_log.slice(
             raft_log.last_index() - u64(tt.ents.len()) + 1,
             raft_log.last_index() + 1,
             NO_LIMIT,
         )
-        testing::expect_eq(gents, tt.ents)
+        testing::expect_equal(gents, tt.ents)
     }
 }
 
@@ -413,10 +413,10 @@ test "TestCompactionSideEffects" {
 
     let offset: u64 = 500
     try raft_log.storage->compact(offset)
-    testing::expect_eq(raft_log.last_index(), last_index)
+    testing::expect_equal(raft_log.last_index(), last_index)
 
     for j in offset..=raft_log.last_index() {
-        testing::expect_eq(try raft_log.term(j), j)
+        testing::expect_equal(try raft_log.term(j), j)
     }
 
     for j in offset..=raft_log.last_index() {
@@ -424,18 +424,18 @@ test "TestCompactionSideEffects" {
     }
 
     let unstable_ents: []raftpb::Entry = raft_log.next_unstable_ents()
-    testing::expect_eq(unstable_ents.len(), 250)
-    testing::expect_eq(unstable_ents[0].get_index(), 751)
+    testing::expect_equal(unstable_ents.len(), 250)
+    testing::expect_equal(unstable_ents[0].get_index(), 751)
 
     let prev: u64 = raft_log.last_index()
     raft_log->append(
         [raftpb::Entry{ term: raft_log.last_index() + 1, index: raft_log.last_index() + 1, .. }],
         mut logger,
     )
-    testing::expect_eq(raft_log.last_index(), prev + 1)
+    testing::expect_equal(raft_log.last_index(), prev + 1)
 
     let ents: List<raftpb::Entry> = try raft_log.entries(raft_log.last_index(), NO_LIMIT)
-    testing::expect_eq(ents.len(), 1)
+    testing::expect_equal(ents.len(), 1)
 }
 
 fn snapshot_at(index: ?u64, term: ?u64) raftpb::Snapshot {
@@ -516,7 +516,7 @@ fn committed_ents_cases() [14]CommittedEntsCase {
 test "TestHasNextCommittedEnts" {
     for tt in committed_ents_cases() {
         let raft_log: RaftLog<MemoryStorage> = try tt.build_log(NO_LIMIT)
-        testing::expect_eq(raft_log.has_next_committed_ents(tt.allow_unstable), tt.whas_next)
+        testing::expect_equal(raft_log.has_next_committed_ents(tt.allow_unstable), tt.whas_next)
     }
 }
 
@@ -540,7 +540,7 @@ test "TestNextCommittedEnts" {
     ]
     for i, tt in committed_ents_cases() {
         let raft_log: RaftLog<MemoryStorage> = try tt.build_log(NO_LIMIT)
-        testing::expect_eq(raft_log.next_committed_ents(tt.allow_unstable), wents[i])
+        testing::expect_equal(raft_log.next_committed_ents(tt.allow_unstable), wents[i])
     }
 }
 
@@ -582,7 +582,7 @@ test "TestAcceptApplying" {
             ..
         }.build_log(max_size)
         raft_log->accept_applying(tt.index, tt.size, tt.allow_unstable)
-        testing::expect_eq(raft_log.applying_ents_paused, tt.wpaused)
+        testing::expect_equal(raft_log.applying_ents_paused, tt.wpaused)
     }
 }
 
@@ -632,10 +632,10 @@ test "TestAppliedTo" {
         raft_log->accept_applying(5, max_size + overshoot, false)
 
         raft_log->applied_to(tt.index, tt.size)
-        testing::expect_eq(raft_log.applied, tt.index)
-        testing::expect_eq(raft_log.applying, 5)
-        testing::expect_eq(raft_log.applying_ents_size, tt.wapplying_size)
-        testing::expect_eq(raft_log.applying_ents_paused, tt.wpaused)
+        testing::expect_equal(raft_log.applied, tt.index)
+        testing::expect_equal(raft_log.applying, 5)
+        testing::expect_equal(raft_log.applying_ents_size, tt.wapplying_size)
+        testing::expect_equal(raft_log.applying_ents_paused, tt.wpaused)
     }
 }
 
@@ -655,8 +655,8 @@ test "TestNextUnstableEnts" {
         if last != null {
             raft_log->stable_to(pb_entry_id(last), mut logger)
         }
-        testing::expect_eq(ents, wents)
-        testing::expect_eq(
+        testing::expect_equal(ents, wents)
+        testing::expect_equal(
             raft_log.unstable.offset,
             previous_ents[previous_ents.len() - 1].get_index() + 1,
         )
@@ -673,8 +673,8 @@ fn commit_to(commit: u64) u64 {
 }
 
 test "TestCommitTo" {
-    testing::expect_eq(commit_to(3), 3)
-    testing::expect_eq(commit_to(1), 2)
+    testing::expect_equal(commit_to(3), 3)
+    testing::expect_equal(commit_to(1), 2)
 }
 
 test "TestCommitTo/2" panics "tocommit(4) is out of range [lastIndex(3)]. Was the raft log corrupted, truncated, or lost?" {
@@ -688,7 +688,7 @@ test "TestStableTo" {
         var raft_log: RaftLog<MemoryStorage> = new_log(MemoryStorage.new())
         raft_log->append(from_index(1).terms([1, 2]), mut logger)
         raft_log->stable_to(EntryId{ term: tt[1], index: tt[0] }, mut logger)
-        testing::expect_eq(raft_log.unstable.offset, tt[2])
+        testing::expect_equal(raft_log.unstable.offset, tt[2])
     }
 }
 
@@ -783,7 +783,7 @@ test "TestStableToWithSnap" {
         var raft_log: RaftLog<MemoryStorage> = new_log(own s)
         raft_log->append(tt.new_ents, mut logger)
         raft_log->stable_to(EntryId{ term: tt.stablet, index: tt.stablei }, mut logger)
-        testing::expect_eq(raft_log.unstable.offset, tt.wunstable)
+        testing::expect_equal(raft_log.unstable.offset, tt.wunstable)
     }
 }
 
@@ -807,7 +807,7 @@ fn (tt: CompactionCase).run() !StorageError {
             testing::expect(!tt.wallow)
             continue
         }
-        testing::expect_eq(raft_log.all_entries().len(), tt.wleft[j])
+        testing::expect_equal(raft_log.all_entries().len(), tt.wleft[j])
     }
 }
 
@@ -847,11 +847,11 @@ test "TestLogRestore" {
     try storage->apply_snapshot(snapshot_at(index, term))
     let raft_log: RaftLog<MemoryStorage> = new_log(own storage)
 
-    testing::expect_eq(raft_log.all_entries().len(), 0)
-    testing::expect_eq(raft_log.first_index(), index + 1)
-    testing::expect_eq(raft_log.committed, index)
-    testing::expect_eq(raft_log.unstable.offset, index + 1)
-    testing::expect_eq(try raft_log.term(index), term)
+    testing::expect_equal(raft_log.all_entries().len(), 0)
+    testing::expect_equal(raft_log.first_index(), index + 1)
+    testing::expect_equal(raft_log.committed, index)
+    testing::expect_equal(raft_log.unstable.offset, index + 1)
+    testing::expect_equal(try raft_log.term(index), term)
 }
 
 const OUT_OF_BOUNDS_OFFSET: u64 = 100
@@ -893,9 +893,9 @@ test "TestIsOutOfBounds" {
     for tt in tests {
         let r: !StorageError = l.must_check_out_of_bounds(tt.lo, tt.hi)
         if tt.w_err_compacted {
-            testing::expect_eq(r.error, StorageError.Compacted)
+            testing::expect_equal(r.error, StorageError.Compacted)
         } else {
-            testing::expect_eq(r.error, null)
+            testing::expect_equal(r.error, null)
         }
     }
 }
@@ -918,9 +918,9 @@ struct TermCase {
 
 fn (tt: TermCase).check(l: RaftLog<MemoryStorage>) {
     let term: u64!StorageError = l.term(tt.idx)
-    testing::expect_eq(term.error, tt.err)
+    testing::expect_equal(term.error, tt.err)
     if term.error == null {
-        testing::expect_eq(term, tt.term)
+        testing::expect_equal(term, tt.term)
     }
 }
 
@@ -1043,12 +1043,12 @@ test "TestSlice" {
     for tt in tests {
         let g: List<raftpb::Entry>!StorageError = l.slice(tt.lo, tt.hi, tt.lim)
         if tt.lo <= offset {
-            testing::expect_eq(g.error, StorageError.Compacted)
+            testing::expect_equal(g.error, StorageError.Compacted)
         } else {
-            testing::expect_eq(g.error, null)
+            testing::expect_equal(g.error, null)
         }
         if g.error == null {
-            testing::expect_eq(g, tt.w)
+            testing::expect_equal(g, tt.w)
         }
     }
 }
@@ -1057,14 +1057,14 @@ test "TestSlice/#02" panics "invalid slice 150 > 149" {
     let half: u64 = SLICE_OFFSET + SLICE_NUM / 2
     let l: RaftLog<MemoryStorage> = try split_log(SLICE_OFFSET, half, SLICE_OFFSET + SLICE_NUM)
     let g: List<raftpb::Entry> = try l.slice(half, half - 1, NO_LIMIT)
-    testing::expect_eq(g.len(), 0)
+    testing::expect_equal(g.len(), 0)
 }
 
 test "TestSlice/#03" panics "slice[200,201) out of bound [101,199]" {
     let last: u64 = SLICE_OFFSET + SLICE_NUM
     let l: RaftLog<MemoryStorage> = try split_log(SLICE_OFFSET, SLICE_OFFSET + SLICE_NUM / 2, last)
     let g: List<raftpb::Entry> = try l.slice(last, last + 1, NO_LIMIT)
-    testing::expect_eq(g.len(), 0)
+    testing::expect_equal(g.len(), 0)
 }
 
 test "TestScan" {
@@ -1099,11 +1099,11 @@ test "TestScan" {
             break
         }
     }
-    testing::expect_eq(iters, 2)
+    testing::expect_equal(iters, 2)
 
     for ents in l.scan(offset + 1, offset + 11, entry_size * 2) {
-        testing::expect_eq(ents.len(), 2)
-        testing::expect_eq(ents_size(ents), entry_size * 2)
+        testing::expect_equal(ents.len(), 2)
+        testing::expect_equal(ents_size(ents), entry_size * 2)
     }
 }
 
@@ -1119,16 +1119,16 @@ test "raft log: unstable entries and snapshot in progress" {
     testing::expect(!l.has_next_unstable_ents())
     testing::expect(l.has_next_or_in_progress_unstable_ents())
 
-    testing::expect_eq(try l.snapshot(), raftpb::ensure_snapshot(null))
-    testing::expect_eq(l.next_unstable_snapshot(), null)
+    testing::expect_equal(try l.snapshot(), raftpb::ensure_snapshot(null))
+    testing::expect_equal(l.next_unstable_snapshot(), null)
     let s: raftpb::Snapshot = snapshot_at(5, 2)
     l->restore(s, mut logger)
     testing::expect(l.has_next_unstable_snapshot())
-    testing::expect_eq(l.next_unstable_snapshot(), s)
-    testing::expect_eq(try l.snapshot(), s)
+    testing::expect_equal(l.next_unstable_snapshot(), s)
+    testing::expect_equal(try l.snapshot(), s)
     l->accept_unstable()
     testing::expect(!l.has_next_unstable_snapshot())
-    testing::expect_eq(l.next_unstable_snapshot(), null)
+    testing::expect_equal(l.next_unstable_snapshot(), null)
     testing::expect(l.has_next_or_in_progress_snapshot())
 
     l->stable_snap_to(4)
@@ -1136,8 +1136,8 @@ test "raft log: unstable entries and snapshot in progress" {
     l->stable_snap_to(5)
     testing::expect(!l.has_next_or_in_progress_snapshot())
 
-    testing::expect_eq(logger.lines().len(), 1)
-    testing::expect_eq(
+    testing::expect_equal(logger.lines().len(), 1)
+    testing::expect_equal(
         "${logger.lines()[0]}",
         "INFO: log [committed=0, applied=0, applying=0, unstable.offset=1, unstable.offsetInProgress=3, len(unstable.Entries)=2] starts to restore snapshot [index: 5, term: 2]",
     )

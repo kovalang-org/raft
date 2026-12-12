@@ -93,7 +93,7 @@ test "TestRawNodeStep" {
             },
         )
         if is_local_msg(msgt) {
-            testing::expect_eq(err.error, StepError.StepLocalMsg)
+            testing::expect_equal(err.error, StepError.StepLocalMsg)
         }
     }
 }
@@ -176,7 +176,7 @@ test "TestRawNodeProposeAndConfChange" {
             raw_node->advance()
             let ss: ?SoftState = rd.soft_state
             if !proposed && ss != null && ss.lead == raw_node.raft.id {
-                testing::expect_eq(raw_node->propose("somedata").error, null)
+                testing::expect_equal(raw_node->propose("somedata").error, null)
                 let ccv1: ?raftpb::ConfChange = tc.cc.as_v1()
                 if ccv1 != null {
                     ccdata = ccv1.marshal()
@@ -203,8 +203,8 @@ test "TestRawNodeProposeAndConfChange" {
             ->storage()
             .entries(last_index - 1, last_index + 1, NO_LIMIT)
         )
-        testing::expect_eq(entries.len(), 2)
-        testing::expect_eq(entries[0].get_data().clone(), List<u8>.from("somedata"))
+        testing::expect_equal(entries.len(), 2)
+        testing::expect_equal(entries[0].get_data().clone(), List<u8>.from("somedata"))
 
         let typ: raftpb::EntryType
         if tc.cc.as_v1() == null {
@@ -212,10 +212,10 @@ test "TestRawNodeProposeAndConfChange" {
         } else {
             typ = raftpb::EntryType.ConfChange
         }
-        testing::expect_eq(entries[1].get_type(), typ)
-        testing::expect_eq(entries[1].get_data().clone(), ccdata)
+        testing::expect_equal(entries[1].get_type(), typ)
+        testing::expect_equal(entries[1].get_data().clone(), ccdata)
 
-        testing::expect_eq(cs, tc.exp)
+        testing::expect_equal(cs, tc.exp)
 
         let maybe_plus_one: u64
         let auto_leave: ?bool = tc.cc.as_v2().enter_joint()
@@ -224,12 +224,12 @@ test "TestRawNodeProposeAndConfChange" {
         } else {
             maybe_plus_one = 0
         }
-        testing::expect_eq(raw_node.raft.pending_conf_index, last_index + maybe_plus_one)
+        testing::expect_equal(raw_node.raft.pending_conf_index, last_index + maybe_plus_one)
 
         var rd: Ready = raw_node->ready()
         let context: ?List<u8>
         if !tc.exp.get_auto_leave() {
-            testing::expect_eq(rd.entries.len(), 0)
+            testing::expect_equal(rd.entries.len(), 0)
             raw_node->advance()
             if tc.exp2 == null {
                 continue
@@ -240,7 +240,7 @@ test "TestRawNodeProposeAndConfChange" {
                 context: context.clone(),
                 ..
             }
-            testing::expect_eq(
+            testing::expect_equal(
                 raw_node->propose_conf_change(raftpb::ConfChangeI.V2{ cc: leave }).error,
                 null,
             )
@@ -249,10 +249,10 @@ test "TestRawNodeProposeAndConfChange" {
             context = null
         }
 
-        testing::expect_eq(rd.entries.len(), 1)
-        testing::expect_eq(rd.entries[0].get_type(), raftpb::EntryType.ConfChangeV2)
+        testing::expect_equal(rd.entries.len(), 1)
+        testing::expect_equal(rd.entries[0].get_type(), raftpb::EntryType.ConfChangeV2)
         let cc: raftpb::ConfChangeV2 = try raftpb::ConfChangeV2.unmarshal(rd.entries[0].get_data())
-        testing::expect_eq(
+        testing::expect_equal(
             cc,
             raftpb::ConfChangeV2{
                 changes: List<raftpb::ConfChangeSingle>.new(),
@@ -265,7 +265,7 @@ test "TestRawNodeProposeAndConfChange" {
             panic("joint config without exp2")
         }
         let cs2: raftpb::ConfState = raw_node->apply_conf_change(raftpb::ConfChangeI.V2{ cc: cc })
-        testing::expect_eq(cs2, tc.exp2)
+        testing::expect_equal(cs2, tc.exp2)
 
         raw_node->advance()
     }
@@ -310,7 +310,7 @@ test "TestRawNodeJointAutoLeave" {
         raw_node->advance()
         let ss: ?SoftState = rd.soft_state
         if !proposed && ss != null && ss.lead == raw_node.raft.id {
-            testing::expect_eq(raw_node->propose("somedata").error, null)
+            testing::expect_equal(raw_node->propose("somedata").error, null)
             ccdata = test_cc.marshal()
             if raw_node->propose_conf_change(raftpb::ConfChangeI.V2{ cc: test_cc }).error != null {}
             proposed = true
@@ -324,17 +324,17 @@ test "TestRawNodeJointAutoLeave" {
         ->storage()
         .entries(last_index - 1, last_index + 1, NO_LIMIT)
     )
-    testing::expect_eq(entries.len(), 2)
-    testing::expect_eq(entries[0].get_data().clone(), List<u8>.from("somedata"))
-    testing::expect_eq(entries[1].get_type(), raftpb::EntryType.ConfChangeV2)
-    testing::expect_eq(entries[1].get_data().clone(), ccdata)
+    testing::expect_equal(entries.len(), 2)
+    testing::expect_equal(entries[0].get_data().clone(), List<u8>.from("somedata"))
+    testing::expect_equal(entries[1].get_type(), raftpb::EntryType.ConfChangeV2)
+    testing::expect_equal(entries[1].get_data().clone(), ccdata)
 
-    testing::expect_eq(cs, exp_cs)
+    testing::expect_equal(cs, exp_cs)
 
-    testing::expect_eq(raw_node.raft.pending_conf_index, 0)
+    testing::expect_equal(raw_node.raft.pending_conf_index, 0)
 
     var rd: Ready = raw_node.ready_without_accept()
-    testing::expect_eq(rd.entries.len(), 0)
+    testing::expect_equal(rd.entries.len(), 0)
 
     if raw_node->campaign().error != null {}
     for _ in 0..<3 {
@@ -344,12 +344,12 @@ test "TestRawNodeJointAutoLeave" {
     }
     rd = raw_node->ready()
     append_to_storage(mut raw_node, rd.entries)
-    testing::expect_eq(rd.entries.len(), 1)
-    testing::expect_eq(rd.entries[0].get_type(), raftpb::EntryType.ConfChangeV2)
+    testing::expect_equal(rd.entries.len(), 1)
+    testing::expect_equal(rd.entries[0].get_type(), raftpb::EntryType.ConfChangeV2)
     let cc: raftpb::ConfChangeV2 = try raftpb::ConfChangeV2.unmarshal(rd.entries[0].get_data())
-    testing::expect_eq(cc, raftpb::ConfChangeV2.new())
+    testing::expect_equal(cc, raftpb::ConfChangeV2.new())
     cs = raw_node->apply_conf_change(raftpb::ConfChangeI.V2{ cc: cc })
-    testing::expect_eq(cs, exp2_cs)
+    testing::expect_equal(cs, exp2_cs)
 }
 
 test "TestRawNodeProposeAddDuplicateNode" {
@@ -389,9 +389,9 @@ test "TestRawNodeProposeAddDuplicateNode" {
         ->storage()
         .entries(last_index - 2, last_index + 1, NO_LIMIT)
     )
-    testing::expect_eq(entries.len(), 3)
-    testing::expect_eq(entries[0].get_data().clone(), ccdata1)
-    testing::expect_eq(entries[2].get_data().clone(), ccdata2)
+    testing::expect_equal(entries.len(), 3)
+    testing::expect_equal(entries[0].get_data().clone(), ccdata1)
+    testing::expect_equal(entries[2].get_data().clone(), ccdata2)
 }
 
 fn propose_conf_change_and_apply(
@@ -423,10 +423,10 @@ test "TestRawNodeReadIndex" {
     raw_node.raft.read_states = wrs.clone()
     testing::expect(raw_node.has_ready())
     var rd: Ready = raw_node->ready()
-    testing::expect_eq(rd.read_states, wrs)
+    testing::expect_equal(rd.read_states, wrs)
     append_to_storage(mut raw_node, rd.entries)
     raw_node->advance()
-    testing::expect_eq(raw_node.raft.read_states.len(), 0)
+    testing::expect_equal(raw_node.raft.read_states.len(), 0)
 
     let wrequest_ctx = "somedata2"
     if raw_node->campaign().error != null {}
@@ -445,9 +445,9 @@ test "TestRawNodeReadIndex" {
         raw_node->advance()
     }
     let msgs: []raftpb::Message = raw_node.raft.msgs
-    testing::expect_eq(msgs.len(), 1)
-    testing::expect_eq(msgs[0].get_type(), raftpb::MessageType.MsgReadIndex)
-    testing::expect_eq(msgs[0].entries[0].get_data().clone(), List<u8>.from(wrequest_ctx))
+    testing::expect_equal(msgs.len(), 1)
+    testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgReadIndex)
+    testing::expect_equal(msgs[0].entries[0].get_data().clone(), List<u8>.from(wrequest_ctx))
 }
 
 test "TestRawNodeStart" {
@@ -477,20 +477,20 @@ test "TestRawNodeStart" {
     testing::expect(raw_node.has_ready())
 
     rd = raw_node->ready()
-    testing::expect_eq(rd.entries, entries)
+    testing::expect_equal(rd.entries, entries)
     append_to_storage(mut raw_node, rd.entries)
     raw_node->advance()
 
     testing::expect(raw_node.has_ready())
     rd = raw_node->ready()
-    testing::expect_eq(rd.entries.len(), 0)
+    testing::expect_equal(rd.entries.len(), 0)
     testing::expect(!rd.must_sync)
     raw_node->advance()
 
     rd.soft_state = null
     want.soft_state = null
 
-    testing::expect_eq(rd, want)
+    testing::expect_equal(rd, want)
     testing::expect(!raw_node.has_ready())
 }
 
@@ -507,13 +507,13 @@ fn (storage: mut MemoryStorage)->bootstrap_storage(cs: own raftpb::ConfState) !S
 
     let st: InitialState = try storage.initial_state()
     testing::expect(is_empty_hard_state(st.hard_state))
-    testing::expect_eq(st.conf_state.voters.len(), 0)
+    testing::expect_equal(st.conf_state.voters.len(), 0)
 
     var snap: raftpb::Snapshot = raftpb::Snapshot.new()
     snap.metadata.index = 1
     snap.metadata.term = 0
     snap.metadata.conf_state = own cs
-    testing::expect_eq(storage->apply_snapshot(snap).error, null)
+    testing::expect_equal(storage->apply_snapshot(snap).error, null)
 }
 
 test "TestRawNodeRestart" {
@@ -531,7 +531,7 @@ test "TestRawNodeRestart" {
     if storage->append(entries).error != null {}
     var raw_node: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own storage)
     let rd: Ready = raw_node->ready()
-    testing::expect_eq(rd, want)
+    testing::expect_equal(rd, want)
     raw_node->advance()
     testing::expect(!raw_node.has_ready())
 }
@@ -555,7 +555,7 @@ test "TestRawNodeRestartFromSnapshot" {
     if s->append(entries).error != null {}
     var raw_node: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
     let rd: Ready = raw_node->ready()
-    testing::expect_eq(rd, want)
+    testing::expect_equal(rd, want)
     raw_node->advance()
     testing::expect(!raw_node.has_ready())
 }
@@ -563,20 +563,20 @@ test "TestRawNodeRestartFromSnapshot" {
 test "TestRawNodeStatus" {
     let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
-    testing::expect_eq(rn.status().progress.len(), 0)
-    testing::expect_eq(rn->campaign().error, null)
+    testing::expect_equal(rn.status().progress.len(), 0)
+    testing::expect_equal(rn->campaign().error, null)
 
     let rd: Ready = rn->ready()
     append_to_storage(mut rn, rd.entries)
     rn->advance()
     let status: Status = rn.status()
-    testing::expect_eq(status.basic.soft_state.lead, 1)
-    testing::expect_eq(status.basic.soft_state.raft_state, StateType.Leader)
-    testing::expect_eq(status.progress.at(1), rn.raft.trk.progress.at(1))
+    testing::expect_equal(status.basic.soft_state.lead, 1)
+    testing::expect_equal(status.basic.soft_state.raft_state, StateType.Leader)
+    testing::expect_equal(status.progress.at(1), rn.raft.trk.progress.at(1))
 
     var exp_cfg = tracker::Config.new()
     exp_cfg.voters.incoming = quorum::MajorityConfig{ ids: Set<u64>.from([1]) }
-    testing::expect_eq(status.config, exp_cfg)
+    testing::expect_equal(status.config, exp_cfg)
 }
 
 test "TestRawNodeCommitPaginationAfterRestart" {
@@ -645,21 +645,21 @@ test "TestRawNodeBoundedLogGrowthWithPartition" {
         if raw_node->propose(data).error != null {}
     }
 
-    testing::expect_eq(raw_node.raft.uncommitted_size, max_entry_size)
+    testing::expect_equal(raw_node.raft.uncommitted_size, max_entry_size)
 
     var rd: Ready = raw_node->ready()
-    testing::expect_eq(rd.entries.len(), max_entries)
+    testing::expect_equal(rd.entries.len(), max_entries)
     append_to_storage(mut raw_node, rd.entries)
     raw_node->advance()
 
-    testing::expect_eq(raw_node.raft.uncommitted_size, max_entry_size)
+    testing::expect_equal(raw_node.raft.uncommitted_size, max_entry_size)
 
     rd = raw_node->ready()
-    testing::expect_eq(rd.entries.len(), 0)
-    testing::expect_eq(rd.committed_entries.len(), max_entries)
+    testing::expect_equal(rd.entries.len(), 0)
+    testing::expect_equal(rd.committed_entries.len(), max_entries)
     raw_node->advance()
 
-    testing::expect_eq(raw_node.raft.uncommitted_size, 0)
+    testing::expect_equal(raw_node.raft.uncommitted_size, 0)
 }
 
 test "TestRawNodeConsumeReady" {
@@ -672,20 +672,20 @@ test "TestRawNodeConsumeReady" {
 
     rn.raft.msgs->push(m1.clone())
     var rd: Ready = rn.ready_without_accept()
-    testing::expect_eq(rd.messages.len(), 1)
-    testing::expect_eq(rd.messages[0], m1)
-    testing::expect_eq(rn.raft.msgs.len(), 1)
-    testing::expect_eq(rn.raft.msgs[0], m1)
+    testing::expect_equal(rd.messages.len(), 1)
+    testing::expect_equal(rd.messages[0], m1)
+    testing::expect_equal(rn.raft.msgs.len(), 1)
+    testing::expect_equal(rn.raft.msgs[0], m1)
 
     rd = rn->ready()
-    testing::expect_eq(rn.raft.msgs.len(), 0)
-    testing::expect_eq(rd.messages.len(), 1)
-    testing::expect_eq(rd.messages[0], m1)
+    testing::expect_equal(rn.raft.msgs.len(), 0)
+    testing::expect_equal(rd.messages.len(), 1)
+    testing::expect_equal(rd.messages[0], m1)
 
     rn.raft.msgs->push(m2.clone())
     rn->advance()
-    testing::expect_eq(rn.raft.msgs.len(), 1)
-    testing::expect_eq(rn.raft.msgs[0], m2)
+    testing::expect_equal(rn.raft.msgs.len(), 1)
+    testing::expect_equal(rn.raft.msgs[0], m2)
 }
 
 test "async storage writes: the local threads' messages replace Advance" {
@@ -702,7 +702,7 @@ test "async storage writes: the local threads' messages replace Advance" {
         var responses = List<raftpb::Message>.new()
         for m in rd.messages {
             if m.get_to() == LOCAL_APPEND_THREAD {
-                testing::expect_eq(m.get_type(), raftpb::MessageType.MsgStorageAppend)
+                testing::expect_equal(m.get_type(), raftpb::MessageType.MsgStorageAppend)
                 let st = raftpb::HardState{
                     term: m.get_term(),
                     vote: m.get_vote(),
@@ -714,7 +714,7 @@ test "async storage writes: the local threads' messages replace Advance" {
                 try rn->storage()->append(m.entries)
                 responses->append(m.responses.clone())
             } else if m.get_to() == LOCAL_APPLY_THREAD {
-                testing::expect_eq(m.get_type(), raftpb::MessageType.MsgStorageApply)
+                testing::expect_equal(m.get_type(), raftpb::MessageType.MsgStorageApply)
                 applied->append(m.entries.clone())
                 responses->append(m.responses.clone())
             } else {
@@ -731,12 +731,12 @@ test "async storage writes: the local threads' messages replace Advance" {
     }
 
     testing::expect(proposed)
-    testing::expect_eq(applied.len(), 2)
-    testing::expect_eq(applied[1].get_data().clone(), List<u8>.from("foo"))
+    testing::expect_equal(applied.len(), 2)
+    testing::expect_equal(applied[1].get_data().clone(), List<u8>.from("foo"))
     let status: BasicStatus = rn.basic_status()
-    testing::expect_eq(status.applied, 2)
-    testing::expect_eq(status.hard_state.get_commit(), 2)
-    testing::expect_eq(try rn->storage().last_index(), 2)
+    testing::expect_equal(status.applied, 2)
+    testing::expect_equal(status.hard_state.get_commit(), 2)
+    testing::expect_equal(try rn->storage().last_index(), 2)
 }
 
 test "report and transfer methods step their local message" {
@@ -759,7 +759,7 @@ test "report and transfer methods step their local message" {
     finish.reject = false
     var transfer: raftpb::Message = local_message(raftpb::MessageType.MsgTransferLeader)
     transfer.from = 3
-    testing::expect_eq(
+    testing::expect_equal(
         rn.raft.msgs,
         List<raftpb::Message>.from([own unreach, own failure, own finish, own transfer]),
     )
@@ -772,12 +772,12 @@ test "tick_quiesced only advances the election clock" {
     for _ in 0..<20 {
         rn->tick_quiesced()
     }
-    testing::expect_eq(rn.raft.election_elapsed, 20)
-    testing::expect_eq(rn.raft.state, StateType.Follower)
+    testing::expect_equal(rn.raft.election_elapsed, 20)
+    testing::expect_equal(rn.raft.state, StateType.Follower)
     testing::expect(!rn.has_ready())
 
     rn->tick()
-    testing::expect_eq(rn.raft.state, StateType.Candidate)
+    testing::expect_equal(rn.raft.state, StateType.Candidate)
     testing::expect(rn.has_ready())
 }
 
@@ -790,10 +790,10 @@ test "with_progress visits peers and learners" {
     for p in rn.with_progress() {
         ids->push(p.id)
         types->push(p.type)
-        testing::expect_eq(p.progress, rn.raft.trk.progress.at(p.id))
+        testing::expect_equal(p.progress, rn.raft.trk.progress.at(p.id))
     }
-    testing::expect_eq(ids, List<u64>.from([1, 2, 3]))
-    testing::expect_eq(
+    testing::expect_equal(ids, List<u64>.from([1, 2, 3]))
+    testing::expect_equal(
         types,
         List<ProgressType>.from([ProgressType.Peer, ProgressType.Peer, ProgressType.Learner]),
     )
@@ -815,7 +815,7 @@ fn async_node(id: u64) RawNode<MemoryStorage> {
 
 fn async_ready(rn: mut RawNode<MemoryStorage>, want: String) List<raftpb::Message> {
     let rd: Ready = rn->ready()
-    testing::expect_eq(rd.describe(null), want)
+    testing::expect_equal(rd.describe(null), want)
     return rd.messages
 }
 
@@ -850,7 +850,7 @@ fn process_local(rn: mut RawNode<MemoryStorage>, msgs: []raftpb::Message) List<r
 
 fn deliver(rn: mut RawNode<MemoryStorage>, msgs: []raftpb::Message) {
     for m in msgs {
-        testing::expect_eq(rn->step(m).error, null)
+        testing::expect_equal(rn->step(m).error, null)
     }
 }
 
@@ -887,7 +887,7 @@ test "async storage writes: append and apply messages as in async_storage_writes
     var m3: List<raftpb::Message> = n3->ready().messages
     deliver(mut n1, process_local(mut n2, m2))
     deliver(mut n1, process_local(mut n3, m3))
-    testing::expect_eq(n1.raft.state, StateType.Leader)
+    testing::expect_equal(n1.raft.state, StateType.Leader)
 
     m1 = async_ready(mut n1, """
         Ready MustSync=true:
@@ -930,7 +930,7 @@ test "async storage writes: append and apply messages as in async_storage_writes
 
         """)
     deliver(mut n2, addressed(m1, 2))
-    testing::expect_eq(async_ready(mut n2, """
+    testing::expect_equal(async_ready(mut n2, """
         Ready MustSync=false:
         HardState Term:1 Vote:1 Commit:11
         CommittedEntries:
@@ -947,6 +947,6 @@ test "async storage writes: append and apply messages as in async_storage_writes
 
     deliver(mut n1, process_local(mut n1, addressed(m1, LOCAL_APPEND_THREAD)))
     deliver(mut n1, process_local(mut n1, addressed(m1, LOCAL_APPLY_THREAD)))
-    testing::expect_eq(n1.basic_status().applied, 11)
+    testing::expect_equal(n1.basic_status().applied, 11)
     testing::expect(!n1.has_ready())
 }
