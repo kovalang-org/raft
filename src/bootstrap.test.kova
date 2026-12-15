@@ -48,7 +48,7 @@ test "bootstrap starts a node with its peers' conf changes" {
     try rn->bootstrap([Peer{ id: 1, .. }])
 
     var rd: Ready = rn->ready()
-    testing::expect_equal(rd, want0)
+    testing::expect(rd == want0)
     append_to_storage(mut rn, rd.entries)
     rn->advance()
 
@@ -62,12 +62,12 @@ test "bootstrap starts a node with its peers' conf changes" {
 
     try rn->propose("foo")
     rd = rn->ready()
-    testing::expect_equal(rd, want1)
+    testing::expect(rd == want1)
     append_to_storage(mut rn, rd.entries)
     rn->advance()
 
     rd = rn->ready()
-    testing::expect_equal(rd, want2)
+    testing::expect(rd == want2)
     append_to_storage(mut rn, rd.entries)
     rn->advance()
 
@@ -76,14 +76,11 @@ test "bootstrap starts a node with its peers' conf changes" {
 
 test "bootstrap refuses no peers and a nonempty storage" {
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, MemoryStorage.new())
-    testing::expect_err(rn->bootstrap([]), BootstrapError.NoPeers)
-    testing::expect_equal(
-        "${BootstrapError.NoPeers}",
-        "must provide at least one peer to Bootstrap",
-    )
+    testing::expect(rn->bootstrap([]).error == BootstrapError.NoPeers)
+    testing::expect("${BootstrapError.NoPeers}" == "must provide at least one peer to Bootstrap")
 
     let s: MemoryStorage = new_test_memory_storage([with_peers([1])])
     var rn2: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
     append_to_storage(mut rn2, [raftpb::Entry{ term: 1, index: 1, .. }])
-    testing::expect_err(rn2->bootstrap([Peer{ id: 1, .. }]), BootstrapError.NonemptyStorage)
+    testing::expect(rn2->bootstrap([Peer{ id: 1, .. }]).error == BootstrapError.NonemptyStorage)
 }

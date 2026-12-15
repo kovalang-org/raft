@@ -14,10 +14,10 @@ fn (_: mut Verbatim)->handle(d: TestData) String {
 
 test "parse_line: arguments" {
     let d: Directive = try parse_line("  add-nodes 1 voters=(1,2, 3) index=5 x= y=(a, (b,c), d)  ")
-    testing::expect_equal(d.cmd, "add-nodes")
-    testing::expect_equal(
-        d.cmd_args,
-        List<CmdArg>.from([
+    testing::expect(d.cmd == "add-nodes")
+    testing::expect(
+        d.cmd_args
+        == List<CmdArg>.from([
             CmdArg{ key: "1", vals: List<String>.new() },
             CmdArg{ key: "voters", vals: List<String>.from(["1", "2", "3"]) },
             CmdArg{ key: "index", vals: List<String>.from(["5"]) },
@@ -29,13 +29,13 @@ test "parse_line: arguments" {
 
 test "parse_line: empty line" {
     let d: Directive = try parse_line("   ")
-    testing::expect_equal(d.cmd, "")
-    testing::expect_equal(d.cmd_args.len(), 0)
+    testing::expect(d.cmd == "")
+    testing::expect(d.cmd_args.len() == 0)
 }
 
 test "parse_line: errors name the column" {
-    testing::expect_err(parse_line("cmd a=(1,2"), ParseError{ column: 7, line: "cmd a=(1,2" })
-    testing::expect_err(parse_line("cmd =x"), ParseError{ column: 5, line: "cmd =x" })
+    testing::expect(parse_line("cmd a=(1,2").error == ParseError{ column: 7, line: "cmd a=(1,2" })
+    testing::expect(parse_line("cmd =x").error == ParseError{ column: 5, line: "cmd =x" })
 }
 
 test "full_cmd writes arguments back" {
@@ -47,8 +47,8 @@ test "full_cmd writes arguments back" {
         expected: "",
         rewrite: false,
     }
-    testing::expect_equal(d.full_cmd(), "c a b=1 d=(2, 3)")
-    testing::expect_equal("${d}", "c a b=1 d=(2, 3)\nin\n")
+    testing::expect(d.full_cmd() == "c a b=1 d=(2, 3)")
+    testing::expect("${d}" == "c a b=1 d=(2, 3)\nin\n")
 }
 
 test "scan helpers" {
@@ -60,18 +60,18 @@ test "scan helpers" {
         expected: "",
         rewrite: false,
     }
-    testing::expect_equal(d.scan_u64("n"), 7)
-    testing::expect_equal(d.scan_usize("n"), 7)
-    testing::expect_equal(d.scan_i64("n"), 7)
+    testing::expect(d.scan_u64("n") == 7)
+    testing::expect(d.scan_usize("n") == 7)
+    testing::expect(d.scan_i64("n") == 7)
     testing::expect(d.scan_bool("b"))
-    testing::expect_equal(d.scan_string("s"), "x")
+    testing::expect(d.scan_string("s") == "x")
     testing::expect(d.has_arg("l"))
     testing::expect(!d.has_arg("m"))
     let l: ?CmdArg = d.arg("l")
     if l == null {
         panic("expected argument l")
     }
-    testing::expect_equal(l.scan_u64(0), 1)
+    testing::expect(l.scan_u64(0) == 1)
     testing::expect(!l.scan_bool(1))
 }
 
@@ -135,14 +135,14 @@ test "run_test_from_string: comments, continuations, input, blank-line output" {
 
 test "rewrite gives the file back" {
     var h = Mixed{}
-    testing::expect_equal(run_test_internal("s", SCENARIO, mut h, true), SCENARIO)
+    testing::expect(run_test_internal("s", SCENARIO, mut h, true) == SCENARIO)
 }
 
 test "rewrite fills in expected output" {
     var h = Mixed{}
     let bare: String = "echo\nin\n----\nstale\n\nverbatim\na\n|\nb\n----\n"
     let want: String = "echo\nin\n----\necho\nin\n\nverbatim\na\n|\nb\n----\n----\na\n\nb\n----\n----\n"
-    testing::expect_equal(run_test_internal("s", bare, mut h, true), want)
+    testing::expect(run_test_internal("s", bare, mut h, true) == want)
 }
 
 test "a mismatch panics with the position" panics "<string>:1: output didn't match expected" {
@@ -161,13 +161,10 @@ test "has_blank_line" {
 test "unified_diff" {
     let a: [8]String = ["1", "2", "3", "4", "5", "6", "7", "8"]
     let b: [8]String = ["1", "2", "3", "4", "5", "six", "7", "8"]
-    testing::expect_equal(unified_diff(a, b, 2), "@@ -4,5 +4,5 @@\n 4\n 5\n-6\n+six\n 7\n 8\n")
+    testing::expect(unified_diff(a, b, 2) == "@@ -4,5 +4,5 @@\n 4\n 5\n-6\n+six\n 7\n 8\n")
     let c: [2]String = ["1", "8"]
-    testing::expect_equal(
-        unified_diff(a, c, 1),
-        "@@ -1,8 +1,2 @@\n 1\n-2\n-3\n-4\n-5\n-6\n-7\n 8\n",
-    )
-    testing::expect_equal(unified_diff(c, c, 3), "")
+    testing::expect(unified_diff(a, c, 1) == "@@ -1,8 +1,2 @@\n 1\n-2\n-3\n-4\n-5\n-6\n-7\n 8\n")
+    testing::expect(unified_diff(c, c, 3) == "")
     let none: [0]String = []
-    testing::expect_equal(unified_diff(none, c, 3), "@@ -0,0 +1,2 @@\n+1\n+8\n")
+    testing::expect(unified_diff(none, c, 3) == "@@ -0,0 +1,2 @@\n+1\n+8\n")
 }

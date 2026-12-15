@@ -18,7 +18,7 @@ import std::testing
 import raft::raftpb
 
 fn campaign_until_leader(rn: mut RawNode<MemoryStorage>) {
-    testing::expect_equal(rn->campaign().error, null)
+    testing::expect(rn->campaign().error == null)
     for {
         let rd: Ready = rn->ready()
         append_to_storage(mut rn, rd.entries)
@@ -38,9 +38,9 @@ test "TestNodePropose" {
     if rn->propose("somedata").error != null {}
 
     let msgs: []raftpb::Message = rn.raft.msgs
-    testing::expect_equal(msgs.len(), 1)
-    testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgProp)
-    testing::expect_equal(msgs[0].entries[0].get_data().clone(), List<u8>.from("somedata"))
+    testing::expect(msgs.len() == 1)
+    testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgProp)
+    testing::expect(msgs[0].entries[0].get_data().clone() == List<u8>.from("somedata"))
 }
 
 test "TestDisableProposalForwarding" {
@@ -76,11 +76,11 @@ test "TestDisableProposalForwarding" {
 
     if nt->raft_mut(2)->step(new_prop(2, 2, "testdata")).error != null {}
 
-    testing::expect_equal(nt.raft(2).msgs.len(), 1)
+    testing::expect(nt.raft(2).msgs.len() == 1)
 
     if nt->raft_mut(3)->step(new_prop(3, 3, "testdata")).error != null {}
 
-    testing::expect_equal(nt.raft(3).msgs.len(), 0)
+    testing::expect(nt.raft(3).msgs.len() == 0)
 }
 
 fn new_read_index(from: u64, to: u64, data: String) raftpb::Message {
@@ -121,24 +121,24 @@ test "TestNodeReadIndexToOldLeader" {
 
     if nt->raft_mut(2)->step(new_read_index(2, 2, "testdata")).error != null {}
 
-    testing::expect_equal(nt.raft(2).msgs.len(), 1)
+    testing::expect(nt.raft(2).msgs.len() == 1)
     let read_indx_msg1: raftpb::Message = new_read_index(2, 1, "testdata")
-    testing::expect_equal(nt.raft(2).msgs[0], read_indx_msg1)
+    testing::expect(nt.raft(2).msgs[0] == read_indx_msg1)
 
     if nt->raft_mut(3)->step(new_read_index(3, 3, "testdata")).error != null {}
 
-    testing::expect_equal(nt.raft(3).msgs.len(), 1)
+    testing::expect(nt.raft(3).msgs.len() == 1)
     let read_indx_msg2: raftpb::Message = new_read_index(3, 1, "testdata")
-    testing::expect_equal(nt.raft(3).msgs[0], read_indx_msg2)
+    testing::expect(nt.raft(3).msgs[0] == read_indx_msg2)
 
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
     if nt->raft_mut(1)->step(read_indx_msg1).error != null {}
     if nt->raft_mut(1)->step(read_indx_msg2).error != null {}
 
-    testing::expect_equal(nt.raft(1).msgs.len(), 2)
-    testing::expect_equal(nt.raft(1).msgs[0], new_read_index(2, 3, "testdata"))
-    testing::expect_equal(nt.raft(1).msgs[1], new_read_index(3, 3, "testdata"))
+    testing::expect(nt.raft(1).msgs.len() == 2)
+    testing::expect(nt.raft(1).msgs[0] == new_read_index(2, 3, "testdata"))
+    testing::expect(nt.raft(1).msgs[1] == new_read_index(3, 3, "testdata"))
 }
 
 test "TestNodeProposeConfig" {
@@ -151,9 +151,9 @@ test "TestNodeProposeConfig" {
     if rn->propose_conf_change(raftpb::ConfChangeI.V1{ cc: cc }).error != null {}
 
     let msgs: []raftpb::Message = rn.raft.msgs
-    testing::expect_equal(msgs.len(), 1)
-    testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgProp)
-    testing::expect_equal(msgs[0].entries[0].get_data().clone(), ccdata)
+    testing::expect(msgs.len() == 1)
+    testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgProp)
+    testing::expect(msgs[0].entries[0].get_data().clone() == ccdata)
 }
 
 fn drop_step(r: mut Raft<MemoryStorage>, m: raftpb::Message) !StepError {
@@ -172,8 +172,8 @@ test "TestNodeProposeWaitDropped" {
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
     campaign_until_leader(mut rn)
     rn.raft.step_fn = drop_step
-    testing::expect_equal(rn->propose("test_dropping").error, StepError.ProposalDropped)
-    testing::expect_equal(rn.raft.msgs.len(), 0)
+    testing::expect(rn->propose("test_dropping").error == StepError.ProposalDropped)
+    testing::expect(rn.raft.msgs.len() == 0)
 }
 
 test "TestNodeTick" {
@@ -181,7 +181,7 @@ test "TestNodeTick" {
     var rn: RawNode<MemoryStorage> = new_test_raw_node(1, 10, 1, own s)
     let elapsed: i64 = rn.raft.election_elapsed
     rn->tick()
-    testing::expect_equal(rn.raft.election_elapsed, elapsed + 1)
+    testing::expect(rn.raft.election_elapsed == elapsed + 1)
 }
 
 test "TestSoftStateEqual" {
@@ -193,7 +193,7 @@ test "TestSoftStateEqual" {
     ]
     let we: [_]bool = [true, false, false]
     for i, st in tests {
-        testing::expect_equal(st == empty, we[i])
+        testing::expect((st == empty) == we[i])
     }
 }
 
@@ -207,7 +207,7 @@ test "TestIsHardStateEqual" {
     ]
     let we: [_]bool = [true, false, false, false]
     for i, ht in tests {
-        testing::expect_equal(is_hard_state_equal(ht, empty), we[i])
+        testing::expect(is_hard_state_equal(ht, empty) == we[i])
     }
 }
 
@@ -234,7 +234,7 @@ test "TestNodeProposeAddLearnerNode" {
                 && state.learners[0] == applied_cc.get_node_id()
                 && applied_cc.get_node_id() == 2,
             )
-            testing::expect_equal(state.voters.len(), 1)
+            testing::expect(state.voters.len() == 1)
             applied = true
         }
         rn->advance()
@@ -312,29 +312,29 @@ test "TestCommitPagination" {
     append_to_storage(mut rn, rd.entries)
     rn->advance()
     rd = rn->ready()
-    testing::expect_equal(rd.committed_entries.len(), 1)
+    testing::expect(rd.committed_entries.len() == 1)
 
     append_to_storage(mut rn, rd.entries)
     rn->advance()
 
     let data = List<u8>.from("a".repeat(1000))
     for _ in 0..<3 {
-        testing::expect_equal(rn->propose(data).error, null)
+        testing::expect(rn->propose(data).error == null)
     }
 
     rd = rn->ready()
-    testing::expect_equal(rd.entries.len(), 3)
+    testing::expect(rd.entries.len() == 3)
 
     append_to_storage(mut rn, rd.entries)
     rn->advance()
 
     rd = rn->ready()
-    testing::expect_equal(rd.committed_entries.len(), 2)
+    testing::expect(rd.committed_entries.len() == 2)
 
     append_to_storage(mut rn, rd.entries)
     rn->advance()
     rd = rn->ready()
-    testing::expect_equal(rd.committed_entries.len(), 1)
+    testing::expect(rd.committed_entries.len() == 1)
 
     append_to_storage(mut rn, rd.entries)
     rn->advance()
@@ -351,14 +351,14 @@ fn handle_async_ready(
             raftpb::MessageType.MsgStorageAppend => {
                 append_to_storage(mut rn, m.entries)
                 for resp in m.responses {
-                    testing::expect_equal(rn->step(resp).error, null)
+                    testing::expect(rn->step(resp).error == null)
                 }
             }
             raftpb::MessageType.MsgStorageApply => {
-                testing::expect_equal(m.entries.len(), 1)
-                testing::expect_equal(m.responses.len(), 1)
+                testing::expect(m.entries.len() == 1)
+                testing::expect(m.responses.len() == 1)
                 if apply {
-                    testing::expect_equal(rn->step(m.responses[0]).error, null)
+                    testing::expect(rn->step(m.responses[0]).error == null)
                 } else {
                     apply_resps->push(m.responses[0].clone())
                 }
@@ -378,36 +378,36 @@ test "TestCommitPaginationWithAsyncStorageWrites" {
     if rn->campaign().error != null {}
 
     var rd: Ready = rn->ready()
-    testing::expect_equal(rd.messages.len(), 1)
-    testing::expect_equal(rd.messages[0].get_type(), raftpb::MessageType.MsgStorageAppend)
+    testing::expect(rd.messages.len() == 1)
+    testing::expect(rd.messages[0].get_type() == raftpb::MessageType.MsgStorageAppend)
     handle_async_ready(mut rn, rd, true)
     rd = rn->ready()
-    testing::expect_equal(rd.messages.len(), 1)
-    testing::expect_equal(rd.messages[0].get_type(), raftpb::MessageType.MsgStorageAppend)
+    testing::expect(rd.messages.len() == 1)
+    testing::expect(rd.messages[0].get_type() == raftpb::MessageType.MsgStorageAppend)
     handle_async_ready(mut rn, rd, true)
     rd = rn->ready()
-    testing::expect_equal(rd.messages.len(), 2)
+    testing::expect(rd.messages.len() == 2)
     handle_async_ready(mut rn, rd, true)
 
     let data = List<u8>.from("a".repeat(1024))
-    testing::expect_equal(rn->propose(data).error, null)
+    testing::expect(rn->propose(data).error == null)
 
     rd = rn->ready()
-    testing::expect_equal(rd.messages.len(), 1)
-    testing::expect_equal(rd.messages[0].get_type(), raftpb::MessageType.MsgStorageAppend)
-    testing::expect_equal(rd.messages[0].entries.len(), 1)
+    testing::expect(rd.messages.len() == 1)
+    testing::expect(rd.messages[0].get_type() == raftpb::MessageType.MsgStorageAppend)
+    testing::expect(rd.messages[0].entries.len() == 1)
     handle_async_ready(mut rn, rd, true)
 
-    testing::expect_equal(rn->propose(data).error, null)
+    testing::expect(rn->propose(data).error == null)
 
     rd = rn->ready()
-    testing::expect_equal(rd.messages.len(), 2)
+    testing::expect(rd.messages.len() == 2)
     var apply_resps: List<raftpb::Message> = handle_async_ready(mut rn, rd, false)
 
-    testing::expect_equal(rn->propose(data).error, null)
+    testing::expect(rn->propose(data).error == null)
 
     rd = rn->ready()
-    testing::expect_equal(rd.messages.len(), 2)
+    testing::expect(rd.messages.len() == 2)
     apply_resps->append(handle_async_ready(mut rn, rd, false))
 
     for rn.has_ready() {
@@ -417,16 +417,16 @@ test "TestCommitPaginationWithAsyncStorageWrites" {
         }
     }
 
-    testing::expect_equal(rn->step(apply_resps->remove_at(0)).error, null)
+    testing::expect(rn->step(apply_resps->remove_at(0)).error == null)
 
     rd = rn->ready()
-    testing::expect_equal(rd.messages.len(), 1)
-    testing::expect_equal(rd.messages[0].get_type(), raftpb::MessageType.MsgStorageApply)
-    testing::expect_equal(rd.messages[0].entries.len(), 1)
+    testing::expect(rd.messages.len() == 1)
+    testing::expect(rd.messages[0].get_type() == raftpb::MessageType.MsgStorageApply)
+    testing::expect(rd.messages[0].entries.len() == 1)
     apply_resps->push(rd.messages[0].responses[0].clone())
 
     for resp in apply_resps {
-        testing::expect_equal(rn->step(resp).error, null)
+        testing::expect(rn->step(resp).error == null)
     }
 }
 

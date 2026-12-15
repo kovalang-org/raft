@@ -23,7 +23,7 @@ struct EntryIdCase {
 }
 
 test "TestEntryID" {
-    testing::expect_equal(EntryId{ term: 5, index: 10 }, EntryId{ term: 5, index: 10 })
+    testing::expect(EntryId{ term: 5, index: 10 } == EntryId{ term: 5, index: 10 })
     testing::expect(EntryId{ term: 4, index: 10 } != EntryId{ term: 5, index: 10 })
     testing::expect(EntryId{ term: 5, index: 9 } != EntryId{ term: 5, index: 10 })
 
@@ -39,7 +39,7 @@ test "TestEntryID" {
         },
     ]
     for tt in tests {
-        testing::expect_equal(pb_entry_id(tt.entry), tt.want)
+        testing::expect(pb_entry_id(tt.entry) == tt.want)
     }
 }
 
@@ -142,11 +142,11 @@ test "TestLogSlice" {
     ]
     for tt in tests {
         let s = LogSlice{ term: tt.term, prev: tt.prev, entries: tt.entries.clone() }
-        testing::expect_equal(s.valid().error != null, tt.not_ok)
+        testing::expect((s.valid().error != null) == tt.not_ok)
         if !tt.not_ok {
             let last: EntryId = s.last_entry_id()
-            testing::expect_equal(last, tt.last)
-            testing::expect_equal(s.last_index(), last.index)
+            testing::expect(last == tt.last)
+            testing::expect(s.last_index() == last.index)
         }
     }
 }
@@ -158,9 +158,9 @@ test "log slice errors format as upstream's" {
         entries: List<raftpb::Entry>.from([entry_at(13, 2), entry_at(15, 2)]),
     }
     let r: !LogSliceError = s.valid()
-    testing::expect_equal(
-        "${r.error}",
-        "leader term 10: entries {term:2 index:13} and {term:2 index:15} not consistent",
+    testing::expect(
+        "${r.error}"
+        == "leader term 10: entries {term:2 index:13} and {term:2 index:15} not consistent",
     )
     let s2 = LogSlice{
         term: 1,
@@ -168,5 +168,5 @@ test "log slice errors format as upstream's" {
         entries: List<raftpb::Entry>.from([entry_at(2, 2)]),
     }
     let r2: !LogSliceError = s2.valid()
-    testing::expect_equal("${r2.error}", "leader term 1: entry {term:2 index:2} has a newer term")
+    testing::expect("${r2.error}" == "leader term 1: entry {term:2 index:2} has a newer term")
 }

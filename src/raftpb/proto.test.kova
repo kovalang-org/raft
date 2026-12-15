@@ -49,31 +49,31 @@ test "enum numbers" {
         if t == null {
             panic("no MessageType numbered ${n}")
         }
-        testing::expect_equal(t.number(), i32(n))
+        testing::expect(t.number() == i32(n))
     }
-    testing::expect_equal(MessageType.MsgApp.number(), 3)
-    testing::expect_equal(MessageType.MsgForgetLeader.number(), 23)
-    testing::expect_equal(MessageType.from_number(24), null)
-    testing::expect_equal(MessageType.from_number(-1), null)
+    testing::expect(MessageType.MsgApp.number() == 3)
+    testing::expect(MessageType.MsgForgetLeader.number() == 23)
+    testing::expect(MessageType.from_number(24) == null)
+    testing::expect(MessageType.from_number(-1) == null)
 
-    testing::expect_equal(EntryType.Normal.number(), 0)
-    testing::expect_equal(EntryType.ConfChange.number(), 1)
-    testing::expect_equal(EntryType.ConfChangeV2.number(), 2)
-    testing::expect_equal(EntryType.from_number(2), EntryType.ConfChangeV2)
-    testing::expect_equal(EntryType.from_number(3), null)
+    testing::expect(EntryType.Normal.number() == 0)
+    testing::expect(EntryType.ConfChange.number() == 1)
+    testing::expect(EntryType.ConfChangeV2.number() == 2)
+    testing::expect(EntryType.from_number(2) == EntryType.ConfChangeV2)
+    testing::expect(EntryType.from_number(3) == null)
 
-    testing::expect_equal(ConfChangeType.AddNode.number(), 0)
-    testing::expect_equal(ConfChangeType.RemoveNode.number(), 1)
-    testing::expect_equal(ConfChangeType.UpdateNode.number(), 2)
-    testing::expect_equal(ConfChangeType.AddLearnerNode.number(), 3)
-    testing::expect_equal(ConfChangeType.from_number(3), ConfChangeType.AddLearnerNode)
-    testing::expect_equal(ConfChangeType.from_number(4), null)
+    testing::expect(ConfChangeType.AddNode.number() == 0)
+    testing::expect(ConfChangeType.RemoveNode.number() == 1)
+    testing::expect(ConfChangeType.UpdateNode.number() == 2)
+    testing::expect(ConfChangeType.AddLearnerNode.number() == 3)
+    testing::expect(ConfChangeType.from_number(3) == ConfChangeType.AddLearnerNode)
+    testing::expect(ConfChangeType.from_number(4) == null)
 
-    testing::expect_equal(ConfChangeTransition.Auto.number(), 0)
-    testing::expect_equal(ConfChangeTransition.JointImplicit.number(), 1)
-    testing::expect_equal(ConfChangeTransition.JointExplicit.number(), 2)
-    testing::expect_equal(ConfChangeTransition.from_number(1), ConfChangeTransition.JointImplicit)
-    testing::expect_equal(ConfChangeTransition.from_number(3), null)
+    testing::expect(ConfChangeTransition.Auto.number() == 0)
+    testing::expect(ConfChangeTransition.JointImplicit.number() == 1)
+    testing::expect(ConfChangeTransition.JointExplicit.number() == 2)
+    testing::expect(ConfChangeTransition.from_number(1) == ConfChangeTransition.JointImplicit)
+    testing::expect(ConfChangeTransition.from_number(3) == null)
 }
 
 fn bytes(b: []u8) List<u8> {
@@ -113,23 +113,20 @@ fn v2_error(data: []u8) UnmarshalError {
 }
 
 test "conf change marshal" {
-    testing::expect_equal(ConfChange{ .. }.marshal(), bytes([]))
+    testing::expect(ConfChange{ .. }.marshal() == bytes([]))
     let add = ConfChange{ type: ConfChangeType.AddNode, node_id: 1, .. }
-    testing::expect_equal(add.marshal(), bytes([0x10, 0x00, 0x18, 0x01]))
+    testing::expect(add.marshal() == bytes([0x10, 0x00, 0x18, 0x01]))
     let boot = ConfChange{ type: ConfChangeType.AddNode, node_id: 2, context: bytes("ctx"), .. }
-    testing::expect_equal(
-        boot.marshal(),
-        bytes([0x10, 0x00, 0x18, 0x02, 0x22, 0x03, 'c', 't', 'x']),
-    )
+    testing::expect(boot.marshal() == bytes([0x10, 0x00, 0x18, 0x02, 0x22, 0x03, 'c', 't', 'x']))
     let all = ConfChange{
         type: ConfChangeType.RemoveNode,
         node_id: u64.MAX,
         context: List<u8>.new(),
         id: 300,
     }
-    testing::expect_equal(
-        all.marshal(),
-        bytes([
+    testing::expect(
+        all.marshal()
+        == bytes([
             0x08,
             0xac,
             0x02,
@@ -151,24 +148,24 @@ test "conf change marshal" {
         ]),
     )
     for cc in [ConfChange{ .. }, add, boot, all] {
-        testing::expect_equal(must_cc(cc.marshal()), cc)
+        testing::expect(must_cc(cc.marshal()) == cc)
     }
 }
 
 test "conf change single marshal" {
-    testing::expect_equal(ConfChangeSingle{ .. }.marshal(), bytes([]))
+    testing::expect(ConfChangeSingle{ .. }.marshal() == bytes([]))
     let s = ConfChangeSingle{ type: ConfChangeType.AddLearnerNode, node_id: 3 }
-    testing::expect_equal(s.marshal(), bytes([0x08, 0x03, 0x10, 0x03]))
-    testing::expect_equal(ConfChangeSingle{ node_id: 128, .. }.marshal(), bytes([0x10, 0x80, 0x01]))
+    testing::expect(s.marshal() == bytes([0x08, 0x03, 0x10, 0x03]))
+    testing::expect(ConfChangeSingle{ node_id: 128, .. }.marshal() == bytes([0x10, 0x80, 0x01]))
     let r: ConfChangeSingle!UnmarshalError = ConfChangeSingle.unmarshal(s.marshal())
     if r.error != null {
         panic("${r.error}")
     }
-    testing::expect_equal(r, s)
+    testing::expect(r == s)
 }
 
 test "conf change v2 marshal" {
-    testing::expect_equal(ConfChangeV2.new().marshal(), bytes([]))
+    testing::expect(ConfChangeV2.new().marshal() == bytes([]))
     let joint = ConfChangeV2{
         transition: ConfChangeTransition.JointExplicit,
         changes: List<ConfChangeSingle>.from([
@@ -177,9 +174,9 @@ test "conf change v2 marshal" {
         ]),
         context: bytes("x"),
     }
-    testing::expect_equal(
-        joint.marshal(),
-        bytes([
+    testing::expect(
+        joint.marshal()
+        == bytes([
             0x08,
             0x02,
             0x12,
@@ -204,34 +201,33 @@ test "conf change v2 marshal" {
         changes: List<ConfChangeSingle>.from([ConfChangeSingle{ .. }]),
         context: null,
     }
-    testing::expect_equal(empty_change.marshal(), bytes([0x08, 0x00, 0x12, 0x00]))
+    testing::expect(empty_change.marshal() == bytes([0x08, 0x00, 0x12, 0x00]))
     for cc in [ConfChangeV2.new(), joint, empty_change] {
-        testing::expect_equal(must_v2(cc.marshal()), cc)
+        testing::expect(must_v2(cc.marshal()) == cc)
     }
     let v1 = ConfChange{ type: ConfChangeType.UpdateNode, node_id: 7, context: bytes("c"), id: 9 }
-    testing::expect_equal(
-        v1.as_v2().marshal(),
-        bytes([0x12, 0x04, 0x08, 0x02, 0x10, 0x07, 0x1a, 0x01, 'c']),
+    testing::expect(
+        v1.as_v2().marshal() == bytes([0x12, 0x04, 0x08, 0x02, 0x10, 0x07, 0x1a, 0x01, 'c']),
     )
 }
 
 test "unmarshal empty data" {
-    testing::expect_equal(must_cc([]), ConfChange{ .. })
+    testing::expect(must_cc([]) == ConfChange{ .. })
     let v2: ConfChangeV2 = must_v2([])
-    testing::expect_equal(v2, ConfChangeV2.new())
+    testing::expect(v2 == ConfChangeV2.new())
     testing::expect(v2.leave_joint())
 }
 
 test "unmarshal field rules" {
-    testing::expect_equal(
-        must_cc([0x18, 0x05, 0x10, 0x01]),
-        ConfChange{ type: ConfChangeType.RemoveNode, node_id: 5, .. },
+    testing::expect(
+        must_cc([0x18, 0x05, 0x10, 0x01])
+        == ConfChange{ type: ConfChangeType.RemoveNode, node_id: 5, .. },
     )
-    testing::expect_equal(must_cc([0x18, 0x01, 0x18, 0x02]), ConfChange{ node_id: 2, .. })
-    testing::expect_equal(must_cc([0x18, 0x81, 0x00]), ConfChange{ node_id: 1, .. })
-    testing::expect_equal(
-        must_cc([0x18, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]),
-        ConfChange{ node_id: u64.MAX, .. },
+    testing::expect(must_cc([0x18, 0x01, 0x18, 0x02]) == ConfChange{ node_id: 2, .. })
+    testing::expect(must_cc([0x18, 0x81, 0x00]) == ConfChange{ node_id: 1, .. })
+    testing::expect(
+        must_cc([0x18, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01])
+        == ConfChange{ node_id: u64.MAX, .. },
     )
     let unknown: [_]u8 = [
         0x28,
@@ -261,88 +257,79 @@ test "unmarshal field rules" {
         0x18,
         0x03,
     ]
-    testing::expect_equal(must_cc(unknown), ConfChange{ node_id: 3, .. })
-    testing::expect_equal(
-        must_cc([0x0b, 0x80, 0x80, 0x80, 0x80, 0x10, 0x00, 0x0c]),
-        ConfChange{ .. },
+    testing::expect(must_cc(unknown) == ConfChange{ node_id: 3, .. })
+    testing::expect(must_cc([0x0b, 0x80, 0x80, 0x80, 0x80, 0x10, 0x00, 0x0c]) == ConfChange{ .. })
+    testing::expect(must_cc([0x0b, 0xf8, 0xff, 0xff, 0xff, 0x3f, 0x00, 0x0c]) == ConfChange{ .. })
+    testing::expect(must_cc([0x1a, 0x01, 0x05]) == ConfChange{ .. })
+    testing::expect(must_cc([0x10, 0x09]) == ConfChange{ .. })
+    testing::expect(
+        must_cc([0x10, 0x01, 0x10, 0x09]) == ConfChange{ type: ConfChangeType.RemoveNode, .. },
     )
-    testing::expect_equal(
-        must_cc([0x0b, 0xf8, 0xff, 0xff, 0xff, 0x3f, 0x00, 0x0c]),
-        ConfChange{ .. },
+    testing::expect(must_v2([0x08, 0x03]) == ConfChangeV2.new())
+    testing::expect(
+        must_cc([0x10, 0x81, 0x80, 0x80, 0x80, 0x10])
+        == ConfChange{ type: ConfChangeType.RemoveNode, .. },
     )
-    testing::expect_equal(must_cc([0x1a, 0x01, 0x05]), ConfChange{ .. })
-    testing::expect_equal(must_cc([0x10, 0x09]), ConfChange{ .. })
-    testing::expect_equal(
-        must_cc([0x10, 0x01, 0x10, 0x09]),
-        ConfChange{ type: ConfChangeType.RemoveNode, .. },
-    )
-    testing::expect_equal(must_v2([0x08, 0x03]), ConfChangeV2.new())
-    testing::expect_equal(
-        must_cc([0x10, 0x81, 0x80, 0x80, 0x80, 0x10]),
-        ConfChange{ type: ConfChangeType.RemoveNode, .. },
-    )
-    testing::expect_equal(must_cc([0x22, 0x00]), ConfChange{ context: List<u8>.new(), .. })
+    testing::expect(must_cc([0x22, 0x00]) == ConfChange{ context: List<u8>.new(), .. })
 }
 
 test "unmarshal errors" {
-    testing::expect_equal(cc_error([0x18]), UnmarshalError.Truncated)
-    testing::expect_equal(cc_error([0x18, 0x80]), UnmarshalError.Truncated)
-    testing::expect_equal(cc_error([0x80]), UnmarshalError.Truncated)
-    testing::expect_equal(cc_error([0x22, 0x05, 'a']), UnmarshalError.Truncated)
-    testing::expect_equal(cc_error([0x31, 0x00, 0x00]), UnmarshalError.Truncated)
-    testing::expect_equal(cc_error([0x0b]), UnmarshalError.Truncated)
-    testing::expect_equal(
-        cc_error([0x18, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02]),
-        UnmarshalError.VarintOverflow,
+    testing::expect(cc_error([0x18]) == UnmarshalError.Truncated)
+    testing::expect(cc_error([0x18, 0x80]) == UnmarshalError.Truncated)
+    testing::expect(cc_error([0x80]) == UnmarshalError.Truncated)
+    testing::expect(cc_error([0x22, 0x05, 'a']) == UnmarshalError.Truncated)
+    testing::expect(cc_error([0x31, 0x00, 0x00]) == UnmarshalError.Truncated)
+    testing::expect(cc_error([0x0b]) == UnmarshalError.Truncated)
+    testing::expect(
+        cc_error([0x18, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02])
+        == UnmarshalError.VarintOverflow,
     )
-    testing::expect_equal(
-        cc_error([0x18, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00]),
-        UnmarshalError.VarintOverflow,
+    testing::expect(
+        cc_error([0x18, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00])
+        == UnmarshalError.VarintOverflow,
     )
-    testing::expect_equal(cc_error([0x00, 0x00]), UnmarshalError.BadTag)
-    testing::expect_equal(cc_error([0x80, 0x80, 0x80, 0x80, 0x10, 0x00]), UnmarshalError.BadTag)
-    testing::expect_equal(cc_error([0x0e]), UnmarshalError.BadTag)
-    testing::expect_equal(cc_error([0x0f]), UnmarshalError.BadTag)
-    testing::expect_equal(cc_error([0x0c]), UnmarshalError.BadTag)
-    testing::expect_equal(cc_error([0x0b, 0x14]), UnmarshalError.BadTag)
-    testing::expect_equal(
-        cc_error([0x0b, 0x80, 0x80, 0x80, 0x80, 0x40, 0x00, 0x0c]),
-        UnmarshalError.BadTag,
+    testing::expect(cc_error([0x00, 0x00]) == UnmarshalError.BadTag)
+    testing::expect(cc_error([0x80, 0x80, 0x80, 0x80, 0x10, 0x00]) == UnmarshalError.BadTag)
+    testing::expect(cc_error([0x0e]) == UnmarshalError.BadTag)
+    testing::expect(cc_error([0x0f]) == UnmarshalError.BadTag)
+    testing::expect(cc_error([0x0c]) == UnmarshalError.BadTag)
+    testing::expect(cc_error([0x0b, 0x14]) == UnmarshalError.BadTag)
+    testing::expect(
+        cc_error([0x0b, 0x80, 0x80, 0x80, 0x80, 0x40, 0x00, 0x0c]) == UnmarshalError.BadTag,
     )
-    testing::expect_equal(v2_error([0x12, 0x01, 0x18]), UnmarshalError.Truncated)
-    testing::expect_equal(v2_error([0x12, 0x01, 0x00]), UnmarshalError.BadTag)
-    testing::expect_equal(
-        "${UnmarshalError.VarintOverflow}",
-        "proto: cannot parse invalid wire-format data",
+    testing::expect(v2_error([0x12, 0x01, 0x18]) == UnmarshalError.Truncated)
+    testing::expect(v2_error([0x12, 0x01, 0x00]) == UnmarshalError.BadTag)
+    testing::expect(
+        "${UnmarshalError.VarintOverflow}" == "proto: cannot parse invalid wire-format data",
     )
 }
 
 test "groups nested deep" {
     var data = List<u8>.filled(100000, 0x0b)
-    testing::expect_equal(cc_error(data), UnmarshalError.Truncated)
+    testing::expect(cc_error(data) == UnmarshalError.Truncated)
     data->append(List<u8>.filled(100000, 0x0c))
-    testing::expect_equal(must_cc(data), ConfChange{ .. })
+    testing::expect(must_cc(data) == ConfChange{ .. })
 }
 
 test "marshal conf change" {
     let none: Entry = marshal_conf_change(null)
-    testing::expect_equal(none, Entry{ type: EntryType.ConfChangeV2, .. })
-    testing::expect_equal(none.size(), 2)
+    testing::expect(none == Entry{ type: EntryType.ConfChangeV2, .. })
+    testing::expect(none.size() == 2)
     let v1 = ConfChange{ type: ConfChangeType.AddNode, node_id: 1, .. }
-    testing::expect_equal(
-        marshal_conf_change(ConfChangeI.V1{ cc: v1 }),
-        Entry{ type: EntryType.ConfChange, data: bytes([0x10, 0x00, 0x18, 0x01]), .. },
+    testing::expect(
+        marshal_conf_change(ConfChangeI.V1{ cc: v1 })
+        == Entry{ type: EntryType.ConfChange, data: bytes([0x10, 0x00, 0x18, 0x01]), .. },
     )
     let v2: ConfChangeV2 = v1.as_v2()
-    testing::expect_equal(
-        marshal_conf_change(ConfChangeI.V2{ cc: v2 }),
-        Entry{
+    testing::expect(
+        marshal_conf_change(ConfChangeI.V2{ cc: v2 })
+        == Entry{
             type: EntryType.ConfChangeV2,
             data: bytes([0x12, 0x04, 0x08, 0x00, 0x10, 0x01]),
             ..
         },
     )
     let empty: Entry = marshal_conf_change(ConfChangeI.V2{ cc: ConfChangeV2.new() })
-    testing::expect_equal(empty, Entry{ type: EntryType.ConfChangeV2, data: bytes([]), .. })
-    testing::expect_equal(empty.size(), 4)
+    testing::expect(empty == Entry{ type: EntryType.ConfChangeV2, data: bytes([]), .. })
+    testing::expect(empty.size() == 4)
 }

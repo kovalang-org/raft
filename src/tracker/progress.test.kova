@@ -31,7 +31,7 @@ test "TestProgressString" {
         ..
     }
     let exp: String = "StateSnapshot match=1 next=2 learner paused pendingSnap=123 inactive inflight=1[full]"
-    testing::expect_equal("${pr}", exp)
+    testing::expect("${pr}" == exp)
 }
 
 struct IsPausedCase {
@@ -57,7 +57,7 @@ test "TestProgressIsPaused" {
             inflights: Inflights.new(256, 0),
             ..
         }
-        testing::expect_equal(p.is_paused(), tt.w)
+        testing::expect(p.is_paused() == tt.w)
     }
 }
 
@@ -113,9 +113,9 @@ test "TestProgressBecomeProbe" {
     ]
     for tt in mut tests {
         tt.p->become_probe()
-        testing::expect_equal(tt.p.state, StateType.Probe)
-        testing::expect_equal(tt.p.matched, matched)
-        testing::expect_equal(tt.p.next, tt.wnext)
+        testing::expect(tt.p.state == StateType.Probe)
+        testing::expect(tt.p.matched == matched)
+        testing::expect(tt.p.next == tt.wnext)
     }
 }
 
@@ -128,9 +128,9 @@ test "TestProgressBecomeReplicate" {
         ..
     }
     p->become_replicate()
-    testing::expect_equal(p.state, StateType.Replicate)
-    testing::expect_equal(p.matched, 1)
-    testing::expect_equal(p.next, p.matched + 1)
+    testing::expect(p.state == StateType.Replicate)
+    testing::expect(p.matched == 1)
+    testing::expect(p.next == p.matched + 1)
 }
 
 test "TestProgressBecomeSnapshot" {
@@ -142,9 +142,9 @@ test "TestProgressBecomeSnapshot" {
         ..
     }
     p->become_snapshot(10)
-    testing::expect_equal(p.state, StateType.Snapshot)
-    testing::expect_equal(p.matched, 1)
-    testing::expect_equal(p.pending_snapshot, 10)
+    testing::expect(p.state == StateType.Snapshot)
+    testing::expect(p.matched == 1)
+    testing::expect(p.pending_snapshot == 10)
 }
 
 struct UpdateCase {
@@ -166,9 +166,9 @@ test "TestProgressUpdate" {
     ]
     for tt in tests {
         var p = Progress{ matched: prev_m, next: prev_n, inflights: Inflights.new(0, 0), .. }
-        testing::expect_equal(p->maybe_update(tt.update), tt.wok)
-        testing::expect_equal(p.matched, tt.wm)
-        testing::expect_equal(p.next, tt.wn)
+        testing::expect(p->maybe_update(tt.update) == tt.wok)
+        testing::expect(p.matched == tt.wm)
+        testing::expect(p.next == tt.wn)
     }
 }
 
@@ -236,8 +236,8 @@ test "TestProgressMaybeDecr" {
             inflights: Inflights.new(0, 0),
             ..
         }
-        testing::expect_equal(p->maybe_decr_to(tt.rejected, tt.last), tt.w)
-        testing::expect_equal(p.matched, tt.m)
-        testing::expect_equal(p.next, tt.wn)
+        testing::expect(p->maybe_decr_to(tt.rejected, tt.last) == tt.w)
+        testing::expect(p.matched == tt.m)
+        testing::expect(p.next == tt.wn)
     }
 }

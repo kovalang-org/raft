@@ -129,7 +129,7 @@ fn voted_with_config(
 
 fn expect_one_message(r: mut Raft<MemoryStorage>) raftpb::Message {
     var msgs: List<raftpb::Message> = r->read_messages()
-    testing::expect_equal(msgs.len(), 1)
+    testing::expect(msgs.len() == 1)
     return msgs->remove_at(0)
 }
 
@@ -413,17 +413,17 @@ test "TestProgressLeader" {
         }
     }
 
-    testing::expect_equal(r.trk.progress.at(1).matched, 0)
+    testing::expect(r.trk.progress.at(1).matched == 0)
 
     let ents: List<raftpb::Entry> = r.raft_log.next_unstable_ents().clone()
-    testing::expect_equal(ents.len(), 6)
-    testing::expect_equal(ents[0].get_data().len(), 0)
-    testing::expect_equal(String.over(ents[5].get_data()), "foo")
+    testing::expect(ents.len() == 6)
+    testing::expect(ents[0].get_data().len() == 0)
+    testing::expect(String.over(ents[5].get_data()) == "foo")
 
     r->advance_messages_after_append()
 
-    testing::expect_equal(r.trk.progress.at(1).matched, 6)
-    testing::expect_equal(r.trk.progress.at(1).next, 7)
+    testing::expect(r.trk.progress.at(1).matched == 6)
+    testing::expect(r.trk.progress.at(1).next == 7)
 }
 
 test "TestProgressResumeByHeartbeatResp" {
@@ -464,7 +464,7 @@ test "TestProgressPaused" {
     if r->step(m).error != null {}
 
     let ms: List<raftpb::Message> = r->read_messages()
-    testing::expect_equal(ms.len(), 1)
+    testing::expect(ms.len() == 1)
 }
 
 fn ack_and_verify(r: mut Raft<MemoryStorage>, index: u64, exp_entries: []usize) u64 {
@@ -472,10 +472,10 @@ fn ack_and_verify(r: mut Raft<MemoryStorage>, index: u64, exp_entries: []usize) 
     m.index = index
     if r->step(m).error != null {}
     let ms: List<raftpb::Message> = r->read_messages()
-    testing::expect_equal(ms.len(), exp_entries.len())
+    testing::expect(ms.len() == exp_entries.len())
 
     for i, sent in ms {
-        testing::expect_equal(sent.get_type(), raftpb::MessageType.MsgApp)
+        testing::expect(sent.get_type() == raftpb::MessageType.MsgApp)
         if sent.entries.len() != exp_entries[i] {
             panic("#${i}: ${sent.entries.len()} entries, want ${exp_entries[i]}")
         }
@@ -523,13 +523,13 @@ test "TestProgressFlowControl" {
     }
 
     let ms: List<raftpb::Message> = r->read_messages()
-    testing::expect_equal(ms.len(), 1)
-    testing::expect_equal(ms[0].get_type(), raftpb::MessageType.MsgApp)
+    testing::expect(ms.len() == 1)
+    testing::expect(ms[0].get_type() == raftpb::MessageType.MsgApp)
 
-    testing::expect_equal(ms[0].entries.len(), 2)
+    testing::expect(ms[0].entries.len() == 2)
 
-    testing::expect_equal(ms[0].entries[0].get_data().len(), 0)
-    testing::expect_equal(ms[0].entries[1].get_data().len(), 1000)
+    testing::expect(ms[0].entries[0].get_data().len() == 0)
+    testing::expect(ms[0].entries[1].get_data().len() == 1000)
 
     var index: u64 = ack_and_verify(mut r, ms[0].entries[1].get_index(), [2, 2, 2])
     index = ack_and_verify(mut r, index, [2, 1, 1])
@@ -544,7 +544,7 @@ test "TestUncommittedEntryLimit" {
     let test_entry: raftpb::Entry = data_entry("testdata")
     let max_entry_size: u64 = u64(max_entries) * payload_size(test_entry)
 
-    testing::expect_equal(payload_size(raftpb::Entry{ .. }), 0)
+    testing::expect(payload_size(raftpb::Entry{ .. }) == 0)
 
     var cfg: Config<MemoryStorage> = new_test_config(
         1,
@@ -557,7 +557,7 @@ test "TestUncommittedEntryLimit" {
     var r: Raft<MemoryStorage> = Raft<MemoryStorage>.new(own cfg)
     r->become_candidate()
     r->become_leader()
-    testing::expect_equal(r.uncommitted_size, 0)
+    testing::expect(r.uncommitted_size == 0)
 
     let num_followers: usize = 2
     r.trk.progress->at(2)->become_replicate()
@@ -575,12 +575,12 @@ test "TestUncommittedEntryLimit" {
         prop_ents->push(test_entry.clone())
     }
 
-    testing::expect_err(r->step(prop_msg), StepError.ProposalDropped)
+    testing::expect(r->step(prop_msg).error == StepError.ProposalDropped)
 
     var ms: List<raftpb::Message> = r->read_messages()
-    testing::expect_equal(ms.len(), max_entries * num_followers)
+    testing::expect(ms.len() == max_entries * num_followers)
     r->reduce_uncommitted_size(payloads_size(prop_ents))
-    testing::expect_equal(r.uncommitted_size, 0)
+    testing::expect(r.uncommitted_size == 0)
 
     prop_ents = List<raftpb::Entry>.new()
     for _ in 0..<(2 * max_entries) {
@@ -590,16 +590,16 @@ test "TestUncommittedEntryLimit" {
     prop_msg_large.entries = prop_ents.clone()
     testing::expect(r->step(prop_msg_large).error == null)
 
-    testing::expect_err(r->step(prop_msg), StepError.ProposalDropped)
+    testing::expect(r->step(prop_msg).error == StepError.ProposalDropped)
 
     var empty: raftpb::Message = new_message(1, 1, raftpb::MessageType.MsgProp)
     empty.entries->push(raftpb::Entry{ .. })
     testing::expect(r->step(empty).error == null)
 
     ms = r->read_messages()
-    testing::expect_equal(ms.len(), 2 * num_followers)
+    testing::expect(ms.len() == 2 * num_followers)
     r->reduce_uncommitted_size(payloads_size(prop_ents))
-    testing::expect_equal(r.uncommitted_size, 0)
+    testing::expect(r.uncommitted_size == 0)
 }
 
 test "TestLeaderElection" {
@@ -731,7 +731,7 @@ test "TestLearnerElectionTimeout" {
         n2->tick()
     }
 
-    testing::expect_equal(n2.state, StateType.Follower)
+    testing::expect(n2.state == StateType.Follower)
 }
 
 test "TestLearnerPromotion" {
@@ -765,8 +765,8 @@ test "TestLearnerPromotion" {
     }
     r1->advance_messages_after_append()
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
+    testing::expect(nt.raft(1).state == StateType.Leader)
+    testing::expect(nt.raft(2).state == StateType.Follower)
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgBeat)])
 
@@ -788,8 +788,8 @@ test "TestLearnerPromotion" {
 
     nt->send([new_message(2, 2, raftpb::MessageType.MsgBeat)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Follower)
-    testing::expect_equal(nt.raft(2).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Follower)
+    testing::expect(nt.raft(2).state == StateType.Leader)
 }
 
 test "TestLearnerCanVote" {
@@ -809,8 +809,8 @@ test "TestLearnerCanVote" {
     if n2->step(m).error != null {}
 
     let msgs: List<raftpb::Message> = n2->read_messages()
-    testing::expect_equal(msgs.len(), 1)
-    testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgVoteResp)
+    testing::expect(msgs.len() == 1)
+    testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgVoteResp)
     testing::expect(!msgs[0].get_reject())
 }
 
@@ -871,18 +871,18 @@ fn test_leader_election_overwrite_newer_logs(pre_vote: bool) {
     var n: Network = new_network_with_config(cfg, own peers)
 
     n->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
-    testing::expect_equal(n.raft(1).state, StateType.Follower)
-    testing::expect_equal(n.raft(1).term, 2)
+    testing::expect(n.raft(1).state == StateType.Follower)
+    testing::expect(n.raft(1).term == 2)
 
     n->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
-    testing::expect_equal(n.raft(1).state, StateType.Leader)
-    testing::expect_equal(n.raft(1).term, 3)
+    testing::expect(n.raft(1).state == StateType.Leader)
+    testing::expect(n.raft(1).term == 3)
 
     for id in 1..=5 {
         let entries: List<raftpb::Entry> = n.raft(u64(id)).raft_log.all_entries()
-        testing::expect_equal(entries.len(), 2)
-        testing::expect_equal(entries[0].get_term(), 1)
-        testing::expect_equal(entries[1].get_term(), 3)
+        testing::expect(entries.len() == 2)
+        testing::expect(entries[0].get_term() == 1)
+        testing::expect(entries[1].get_term() == 3)
     }
 }
 
@@ -930,16 +930,16 @@ fn test_vote_from_any_state(vt: raftpb::MessageType) {
             panic("${vt},${st}: ${msgs.len()} messages")
         }
         let resp: raftpb::Message = msgs[0]
-        testing::expect_equal(resp.get_type(), vote_resp_msg_type(vt))
+        testing::expect(resp.get_type() == vote_resp_msg_type(vt))
         testing::expect(!resp.get_reject())
 
         if vt == raftpb::MessageType.MsgVote {
-            testing::expect_equal(r.state, StateType.Follower)
-            testing::expect_equal(r.term, new_term)
-            testing::expect_equal(r.vote, 2)
+            testing::expect(r.state == StateType.Follower)
+            testing::expect(r.term == new_term)
+            testing::expect(r.vote == 2)
         } else {
-            testing::expect_equal(r.state, st)
-            testing::expect_equal(r.term, orig_term)
+            testing::expect(r.state == st)
+            testing::expect(r.term == orig_term)
             testing::expect(r.vote == NONE || r.vote == 1)
         }
     }
@@ -995,9 +995,8 @@ test "TestLogReplication" {
             var k: usize = 0
             for m in tt.msgs {
                 if m.get_type() == raftpb::MessageType.MsgProp {
-                    testing::expect_equal(
-                        String.over(m.entries[0].get_data()),
-                        String.over(ents[k].get_data()),
+                    testing::expect(
+                        String.over(m.entries[0].get_data()) == String.over(ents[k].get_data()),
                     )
                     k += 1
                 }
@@ -1037,17 +1036,17 @@ test "TestLearnerLogReplication" {
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgBeat)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Leader)
     testing::expect(nt.raft(2).is_learner)
 
     let next_committed: u64 = 2
     nt->send([new_prop(1, 1, "somedata")])
 
-    testing::expect_equal(nt.raft(1).raft_log.committed, next_committed)
-    testing::expect_equal(nt.raft(2).raft_log.committed, nt.raft(1).raft_log.committed)
+    testing::expect(nt.raft(1).raft_log.committed == next_committed)
+    testing::expect(nt.raft(2).raft_log.committed == nt.raft(1).raft_log.committed)
 
     let matched: u64 = nt.raft(1).trk.progress.at(2).matched
-    testing::expect_equal(matched, nt.raft(2).raft_log.committed)
+    testing::expect(matched == nt.raft(2).raft_log.committed)
 }
 
 test "TestSingleNodeCommit" {
@@ -1060,7 +1059,7 @@ test "TestSingleNodeCommit" {
     tt->send([new_prop(1, 1, "some data")])
     tt->send([new_prop(1, 1, "some data")])
 
-    testing::expect_equal(tt.raft(1).raft_log.committed, 3)
+    testing::expect(tt.raft(1).raft_log.committed == 3)
 }
 
 test "TestCannotCommitWithoutNewTermEntry" {
@@ -1074,19 +1073,19 @@ test "TestCannotCommitWithoutNewTermEntry" {
     tt->send([new_prop(1, 1, "some data")])
     tt->send([new_prop(1, 1, "some data")])
 
-    testing::expect_equal(tt.raft(1).raft_log.committed, 1)
+    testing::expect(tt.raft(1).raft_log.committed == 1)
 
     tt->recover()
     tt->ignore(raftpb::MessageType.MsgApp)
 
     tt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(tt.raft(2).raft_log.committed, 1)
+    testing::expect(tt.raft(2).raft_log.committed == 1)
 
     tt->recover()
     tt->send([new_message(2, 2, raftpb::MessageType.MsgBeat)])
     tt->send([new_prop(2, 2, "some data")])
-    testing::expect_equal(tt.raft(2).raft_log.committed, 5)
+    testing::expect(tt.raft(2).raft_log.committed == 5)
 }
 
 test "TestCommitWithoutNewTermEntry" {
@@ -1100,13 +1099,13 @@ test "TestCommitWithoutNewTermEntry" {
     tt->send([new_prop(1, 1, "some data")])
     tt->send([new_prop(1, 1, "some data")])
 
-    testing::expect_equal(tt.raft(1).raft_log.committed, 1)
+    testing::expect(tt.raft(1).raft_log.committed == 1)
 
     tt->recover()
 
     tt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(tt.raft(1).raft_log.committed, 4)
+    testing::expect(tt.raft(1).raft_log.committed == 4)
 }
 
 struct DuelCase {
@@ -1131,14 +1130,14 @@ test "TestDuelingCandidates" {
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Leader)
 
-    testing::expect_equal(nt.raft(3).state, StateType.Candidate)
+    testing::expect(nt.raft(3).state == StateType.Candidate)
 
     nt->recover()
 
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
-    testing::expect_equal(nt.raft(3).state, StateType.Follower)
+    testing::expect(nt.raft(3).state == StateType.Follower)
 
     let tests: [3]DuelCase = [
         DuelCase{ id: 1, state: StateType.Follower, term: 2, last_index: 1 },
@@ -1190,9 +1189,9 @@ test "TestDuelingPreCandidates" {
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Leader)
 
-    testing::expect_equal(nt.raft(3).state, StateType.Follower)
+    testing::expect(nt.raft(3).state == StateType.Follower)
 
     nt->recover()
 
@@ -1221,8 +1220,8 @@ test "TestCandidateConcede" {
     tt->send([new_message(3, 3, raftpb::MessageType.MsgBeat)])
 
     let a: Raft<MemoryStorage> = tt.raft(1)
-    testing::expect_equal(a.state, StateType.Follower)
-    testing::expect_equal(a.term, 1)
+    testing::expect(a.state == StateType.Follower)
+    testing::expect(a.term == 1)
 
     let want_log: String = new_log(
         storage_of([
@@ -1253,14 +1252,14 @@ test "TestSingleNodeCandidate" {
     var tt: Network = new_network(List<?StateMachine>.from([null]))
     tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(tt.raft(1).state, StateType.Leader)
+    testing::expect(tt.raft(1).state == StateType.Leader)
 }
 
 test "TestSingleNodePreCandidate" {
     var tt: Network = new_network_with_config(pre_vote_config, List<?StateMachine>.from([null]))
     tt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(tt.raft(1).state, StateType.Leader)
+    testing::expect(tt.raft(1).state == StateType.Leader)
 }
 
 test "TestOldMessages" {
@@ -1335,7 +1334,7 @@ test "TestProposal" {
             )
         }
         tt.network.check_logs(want_log.ltoa(), "#${j}, peer ")
-        testing::expect_equal(tt.network.raft(1).term, 1)
+        testing::expect(tt.network.raft(1).term == 1)
     }
 }
 
@@ -1358,7 +1357,7 @@ test "TestProposalByProxy" {
             ]),
         )
         tt.check_logs(want_log.ltoa(), "#${j}.")
-        testing::expect_equal(tt.raft(1).term, 1)
+        testing::expect(tt.raft(1).term == 1)
     }
 }
 
@@ -1583,8 +1582,8 @@ test "TestHandleMsgApp" {
             panic("#${i}: last ${sm.raft_log.last_index()} commit ${sm.raft_log.committed}, want ${tt.w_index} ${tt.w_commit}")
         }
         let m: List<raftpb::Message> = sm->read_messages()
-        testing::expect_equal(m.len(), 1)
-        testing::expect_equal(m[0].get_reject(), tt.w_reject)
+        testing::expect(m.len() == 1)
+        testing::expect(m[0].get_reject() == tt.w_reject)
     }
 }
 
@@ -1606,10 +1605,10 @@ test "TestHandleHeartbeat" {
         sm->become_follower(2, 2)
         sm.raft_log->commit_to(commit)
         sm->handle_heartbeat(m)
-        testing::expect_equal(sm.raft_log.committed, w_commits[i])
+        testing::expect(sm.raft_log.committed == w_commits[i])
         let msgs: List<raftpb::Message> = sm->read_messages()
-        testing::expect_equal(msgs.len(), 1)
-        testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgHeartbeatResp)
+        testing::expect(msgs.len() == 1)
+        testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgHeartbeatResp)
     }
 }
 
@@ -1630,13 +1629,13 @@ test "TestHandleHeartbeatResp" {
 
     if sm->step(msg_from(2, raftpb::MessageType.MsgHeartbeatResp)).error != null {}
     var msgs: List<raftpb::Message> = sm->read_messages()
-    testing::expect_equal(msgs.len(), 1)
-    testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgApp)
+    testing::expect(msgs.len() == 1)
+    testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgApp)
 
     if sm->step(msg_from(2, raftpb::MessageType.MsgHeartbeatResp)).error != null {}
     msgs = sm->read_messages()
-    testing::expect_equal(msgs.len(), 1)
-    testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgApp)
+    testing::expect(msgs.len() == 1)
+    testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgApp)
 
     var resp: raftpb::Message = msg_from(2, raftpb::MessageType.MsgAppResp)
     resp.index = msgs[0].get_index() + u64(msgs[0].entries.len())
@@ -1645,7 +1644,7 @@ test "TestHandleHeartbeatResp" {
 
     if sm->step(msg_from(2, raftpb::MessageType.MsgHeartbeatResp)).error != null {}
     msgs = sm->read_messages()
-    testing::expect_equal(msgs.len(), 0)
+    testing::expect(msgs.len() == 0)
 }
 
 test "TestRaftFreesReadOnlyMem" {
@@ -1663,14 +1662,14 @@ test "TestRaftFreesReadOnlyMem" {
     req.entries->push(data_entry("ctx"))
     if sm->step(req).error != null {}
     let msgs: List<raftpb::Message> = sm->read_messages()
-    testing::expect_equal(msgs.len(), 1)
-    testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgHeartbeat)
-    testing::expect_equal(sm.read_only.unconfirmed_reads.len(), 1)
+    testing::expect(msgs.len() == 1)
+    testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgHeartbeat)
+    testing::expect(sm.read_only.unconfirmed_reads.len() == 1)
 
     var resp: raftpb::Message = msg_from(2, raftpb::MessageType.MsgHeartbeatResp)
     resp.context = msgs[0].context.clone()
     if sm->step(resp).error != null {}
-    testing::expect_equal(sm.read_only.unconfirmed_reads.len(), 0)
+    testing::expect(sm.read_only.unconfirmed_reads.len() == 0)
 }
 
 test "TestMsgAppRespWaitReset" {
@@ -1684,7 +1683,7 @@ test "TestMsgAppRespWaitReset" {
     var ack2: raftpb::Message = msg_from(2, raftpb::MessageType.MsgAppResp)
     ack2.index = 1
     if sm->step(ack2).error != null {}
-    testing::expect_equal(sm.raft_log.committed, 1)
+    testing::expect(sm.raft_log.committed == 1)
 
     sm->read_messages()
 
@@ -1693,21 +1692,21 @@ test "TestMsgAppRespWaitReset" {
     if sm->step(prop).error != null {}
 
     var msgs: List<raftpb::Message> = sm->read_messages()
-    testing::expect_equal(msgs.len(), 1)
-    testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgApp)
-    testing::expect_equal(msgs[0].get_to(), 2)
-    testing::expect_equal(msgs[0].entries.len(), 1)
-    testing::expect_equal(msgs[0].entries[0].get_index(), 2)
+    testing::expect(msgs.len() == 1)
+    testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgApp)
+    testing::expect(msgs[0].get_to() == 2)
+    testing::expect(msgs[0].entries.len() == 1)
+    testing::expect(msgs[0].entries[0].get_index() == 2)
 
     var ack3: raftpb::Message = msg_from(3, raftpb::MessageType.MsgAppResp)
     ack3.index = 1
     if sm->step(ack3).error != null {}
     msgs = sm->read_messages()
-    testing::expect_equal(msgs.len(), 1)
-    testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgApp)
-    testing::expect_equal(msgs[0].get_to(), 3)
-    testing::expect_equal(msgs[0].entries.len(), 1)
-    testing::expect_equal(msgs[0].entries[0].get_index(), 2)
+    testing::expect(msgs.len() == 1)
+    testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgApp)
+    testing::expect(msgs[0].get_to() == 3)
+    testing::expect(msgs[0].entries.len() == 1)
+    testing::expect(msgs[0].entries[0].get_index() == 2)
 }
 
 struct RecvMsgVoteCase {
@@ -1907,7 +1906,7 @@ fn test_recv_msg_vote(msg_type: raftpb::MessageType) {
         if msgs.len() != 1 {
             panic("#${i}: ${msgs.len()} messages")
         }
-        testing::expect_equal(msgs[0].get_type(), vote_resp_msg_type(msg_type))
+        testing::expect(msgs[0].get_type() == vote_resp_msg_type(msg_type))
         if msgs[0].get_reject() != tt.wreject {
             panic("#${i}: reject ${msgs[0].get_reject()}, want ${tt.wreject}")
         }
@@ -2050,7 +2049,7 @@ test "TestAllServerStepdown" {
             ) {
                 panic("#${i}.${j}: ${sm.state} term ${sm.term} last ${sm.raft_log.last_index()}")
             }
-            testing::expect_equal(u64(sm.raft_log.all_entries().len()), tt.windex)
+            testing::expect(u64(sm.raft_log.all_entries().len()) == tt.windex)
 
             let wlead: u64
             if msg_type == raftpb::MessageType.MsgVote {
@@ -2058,7 +2057,7 @@ test "TestAllServerStepdown" {
             } else {
                 wlead = 2
             }
-            testing::expect_equal(sm.lead, wlead)
+            testing::expect(sm.lead == wlead)
         }
     }
 }
@@ -2083,7 +2082,7 @@ test "TestLeaderStepdownWhenQuorumActive" {
         sm->tick()
     }
 
-    testing::expect_equal(sm.state, StateType.Leader)
+    testing::expect(sm.state == StateType.Leader)
 }
 
 test "TestLeaderStepdownWhenQuorumLost" {
@@ -2103,7 +2102,7 @@ test "TestLeaderStepdownWhenQuorumLost" {
         sm->tick()
     }
 
-    testing::expect_equal(sm.state, StateType.Follower)
+    testing::expect(sm.state == StateType.Follower)
 }
 
 fn check_quorum_network() Network {
@@ -2135,17 +2134,17 @@ test "TestLeaderSupersedingWithCheckQuorum" {
     b->tick_election_timeout()
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
-    testing::expect_equal(nt.raft(3).state, StateType.Follower)
+    testing::expect(nt.raft(1).state == StateType.Leader)
+    testing::expect(nt.raft(3).state == StateType.Follower)
 
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(3).state, StateType.Candidate)
+    testing::expect(nt.raft(3).state == StateType.Candidate)
 
     nt->raft_mut(2)->tick_election_timeout()
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(3).state, StateType.Leader)
+    testing::expect(nt.raft(3).state == StateType.Leader)
 }
 
 test "TestLeaderElectionWithCheckQuorum" {
@@ -2157,8 +2156,8 @@ test "TestLeaderElectionWithCheckQuorum" {
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
-    testing::expect_equal(nt.raft(3).state, StateType.Follower)
+    testing::expect(nt.raft(1).state == StateType.Leader)
+    testing::expect(nt.raft(3).state == StateType.Follower)
 
     let a2: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     a2->set_randomized_election_timeout(a2.election_timeout + 1)
@@ -2168,8 +2167,8 @@ test "TestLeaderElectionWithCheckQuorum" {
     nt->raft_mut(2)->tick_election_timeout()
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Follower)
-    testing::expect_equal(nt.raft(3).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Follower)
+    testing::expect(nt.raft(3).state == StateType.Leader)
 }
 
 test "TestFreeStuckCandidateWithCheckQuorum" {
@@ -2183,27 +2182,27 @@ test "TestFreeStuckCandidateWithCheckQuorum" {
     nt->isolate(1)
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
-    testing::expect_equal(nt.raft(3).state, StateType.Candidate)
-    testing::expect_equal(nt.raft(3).term, nt.raft(2).term + 1)
+    testing::expect(nt.raft(2).state == StateType.Follower)
+    testing::expect(nt.raft(3).state == StateType.Candidate)
+    testing::expect(nt.raft(3).term == nt.raft(2).term + 1)
 
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
-    testing::expect_equal(nt.raft(3).state, StateType.Candidate)
-    testing::expect_equal(nt.raft(3).term, nt.raft(2).term + 2)
+    testing::expect(nt.raft(2).state == StateType.Follower)
+    testing::expect(nt.raft(3).state == StateType.Candidate)
+    testing::expect(nt.raft(3).term == nt.raft(2).term + 2)
 
     nt->recover()
     var hb: raftpb::Message = new_message(1, 3, raftpb::MessageType.MsgHeartbeat)
     hb.term = nt.raft(1).term
     nt->send([hb])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Follower)
-    testing::expect_equal(nt.raft(3).term, nt.raft(1).term)
+    testing::expect(nt.raft(1).state == StateType.Follower)
+    testing::expect(nt.raft(3).term == nt.raft(1).term)
 
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(3).state, StateType.Leader)
+    testing::expect(nt.raft(3).state == StateType.Leader)
 }
 
 test "TestNonPromotableVoterWithCheckQuorum" {
@@ -2232,9 +2231,9 @@ test "TestNonPromotableVoterWithCheckQuorum" {
     b2->tick_election_timeout()
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
-    testing::expect_equal(nt.raft(2).lead, 1)
+    testing::expect(nt.raft(1).state == StateType.Leader)
+    testing::expect(nt.raft(2).state == StateType.Follower)
+    testing::expect(nt.raft(2).lead == 1)
 }
 
 test "TestCandidateResetTermMsgHeartbeat" {
@@ -2258,17 +2257,17 @@ fn test_candidate_reset_term(mt: raftpb::MessageType) {
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
-    testing::expect_equal(nt.raft(3).state, StateType.Follower)
+    testing::expect(nt.raft(1).state == StateType.Leader)
+    testing::expect(nt.raft(2).state == StateType.Follower)
+    testing::expect(nt.raft(3).state == StateType.Follower)
 
     nt->isolate(3)
 
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
+    testing::expect(nt.raft(1).state == StateType.Leader)
+    testing::expect(nt.raft(2).state == StateType.Follower)
 
     let c: mut Raft<MemoryStorage> = mut nt->raft_mut(3)
     c->reset_randomized_election_timeout()
@@ -2277,7 +2276,7 @@ fn test_candidate_reset_term(mt: raftpb::MessageType) {
     }
     c->advance_messages_after_append()
 
-    testing::expect_equal(nt.raft(3).state, StateType.Candidate)
+    testing::expect(nt.raft(3).state == StateType.Candidate)
 
     nt->recover()
 
@@ -2285,8 +2284,8 @@ fn test_candidate_reset_term(mt: raftpb::MessageType) {
     m.term = nt.raft(1).term
     nt->send([m])
 
-    testing::expect_equal(nt.raft(3).state, StateType.Follower)
-    testing::expect_equal(nt.raft(3).term, nt.raft(1).term)
+    testing::expect(nt.raft(3).state == StateType.Follower)
+    testing::expect(nt.raft(3).term == nt.raft(1).term)
 }
 
 test "TestCandidateSelfVoteAfterLostElection" {
@@ -2312,12 +2311,12 @@ fn test_candidate_self_vote_after_lost_election(pre_vote: bool) {
     var hb: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgHeartbeat)
     hb.term = sm.term
     if sm->step(hb).error != null {}
-    testing::expect_equal(sm.state, StateType.Follower)
+    testing::expect(sm.state == StateType.Follower)
 
     if sm->step_or_send(own steps).error != null {}
-    testing::expect_equal(sm.state, StateType.Follower)
+    testing::expect(sm.state == StateType.Follower)
 
-    testing::expect_equal(sm.trk.tally_votes().granted, 0)
+    testing::expect(sm.trk.tally_votes().granted == 0)
 }
 
 test "TestCandidateDeliversPreCandidateSelfVoteAfterBecomingCandidate" {
@@ -2330,7 +2329,7 @@ test "TestCandidateDeliversPreCandidateSelfVoteAfterBecomingCandidate" {
     sm.pre_vote = true
 
     if sm->step(new_message(1, 1, raftpb::MessageType.MsgHup)).error != null {}
-    testing::expect_equal(sm.state, StateType.PreCandidate)
+    testing::expect(sm.state == StateType.PreCandidate)
     var steps: List<raftpb::Message> = sm->take_messages_after_append()
 
     var v2: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgPreVoteResp)
@@ -2339,22 +2338,22 @@ test "TestCandidateDeliversPreCandidateSelfVoteAfterBecomingCandidate" {
     var v3: raftpb::Message = new_message(3, 1, raftpb::MessageType.MsgPreVoteResp)
     v3.term = sm.term + 1
     if sm->step(v3).error != null {}
-    testing::expect_equal(sm.state, StateType.Candidate)
+    testing::expect(sm.state == StateType.Candidate)
 
     if sm->step_or_send(own steps).error != null {}
-    testing::expect_equal(sm.state, StateType.Candidate)
+    testing::expect(sm.state == StateType.Candidate)
 
     steps = sm->take_messages_after_append()
 
-    testing::expect_equal(sm.trk.tally_votes().granted, 0)
+    testing::expect(sm.trk.tally_votes().granted == 0)
 
     var vote: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgVoteResp)
     vote.term = sm.term
     if sm->step(vote).error != null {}
-    testing::expect_equal(sm.state, StateType.Candidate)
+    testing::expect(sm.state == StateType.Candidate)
 
     if sm->step_or_send(own steps).error != null {}
-    testing::expect_equal(sm.state, StateType.Leader)
+    testing::expect(sm.state == StateType.Leader)
 }
 
 test "TestLeaderMsgAppSelfAckAfterTermChange" {
@@ -2373,10 +2372,10 @@ test "TestLeaderMsgAppSelfAckAfterTermChange" {
     var hb: raftpb::Message = new_message(2, 1, raftpb::MessageType.MsgHeartbeat)
     hb.term = sm.term + 1
     if sm->step(hb).error != null {}
-    testing::expect_equal(sm.state, StateType.Follower)
+    testing::expect(sm.state == StateType.Follower)
 
     if sm->step_or_send(own steps).error != null {}
-    testing::expect_equal(sm.state, StateType.Follower)
+    testing::expect(sm.state == StateType.Follower)
 }
 
 fn followers_network(check_quorum: bool, pre_vote: bool) Network {
@@ -2398,13 +2397,13 @@ fn followers_network(check_quorum: bool, pre_vote: bool) Network {
 
 fn (nt: Network).expect_states(states: []StateType) {
     for i, st in states {
-        testing::expect_equal(nt.raft(u64(i) + 1).state, st)
+        testing::expect(nt.raft(u64(i) + 1).state == st)
     }
 }
 
 fn (nt: Network).expect_terms(terms: []u64) {
     for i, term in terms {
-        testing::expect_equal(nt.raft(u64(i) + 1).term, term)
+        testing::expect(nt.raft(u64(i) + 1).term == term)
     }
 }
 
@@ -2462,7 +2461,7 @@ test "TestDisruptiveFollowerPreVote" {
     nt.expect_terms([2, 2, 2])
 
     nt->send([nt.heartbeat_from_1(3)])
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Leader)
 }
 
 struct ReadIndexCase {
@@ -2505,7 +2504,7 @@ fn read_only_network(lease: bool) Network {
     b->tick_election_timeout()
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Leader)
     return nt
 }
 
@@ -2524,8 +2523,8 @@ fn (nt: mut Network)->check_read_index(tests: []ReadIndexCase, append_on_leader:
         if r.read_states.len() == 0 {
             panic("#${i}: no read state")
         }
-        testing::expect_equal(r.read_states[0].index, tt.wri)
-        testing::expect_equal(r.read_states[0].request_ctx, List<u8>.from(tt.wctx))
+        testing::expect(r.read_states[0].index == tt.wri)
+        testing::expect(r.read_states[0].request_ctx == List<u8>.from(tt.wctx))
         r.read_states = List<ReadState>.new()
     }
 }
@@ -2555,7 +2554,7 @@ test "TestReadOnlyWithLearner" {
     b->tick_election_timeout()
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Leader)
 
     let tests: [4]ReadIndexCase = [
         ReadIndexCase{ id: 1, proposals: 10, wri: 11, wctx: "ctx1" },
@@ -2618,12 +2617,12 @@ test "TestReadOnlyForNewLeader" {
     nt->ignore(raftpb::MessageType.MsgApp)
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Leader)
 
     let windex: u64 = 4
     let wctx = "ctx"
     nt->send([read_index_req(1, wctx)])
-    testing::expect_equal(nt.raft(1).read_states.len(), 0)
+    testing::expect(nt.raft(1).read_states.len() == 0)
 
     nt->recover()
 
@@ -2633,18 +2632,18 @@ test "TestReadOnlyForNewLeader" {
     }
     nt->send([empty_prop()])
     let sm2: Raft<MemoryStorage> = nt.raft(1)
-    testing::expect_equal(sm2.raft_log.committed, 4)
-    testing::expect_equal(sm2.raft_log.zero_term_on_out_of_bounds(sm2.raft_log.committed), sm2.term)
+    testing::expect(sm2.raft_log.committed == 4)
+    testing::expect(sm2.raft_log.zero_term_on_out_of_bounds(sm2.raft_log.committed) == sm2.term)
 
-    testing::expect_equal(sm2.read_states.len(), 1)
-    testing::expect_equal(sm2.read_states[0].index, windex)
-    testing::expect_equal(sm2.read_states[0].request_ctx, List<u8>.from(wctx))
+    testing::expect(sm2.read_states.len() == 1)
+    testing::expect(sm2.read_states[0].index == windex)
+    testing::expect(sm2.read_states[0].request_ctx == List<u8>.from(wctx))
 
     nt->send([read_index_req(1, wctx)])
     let sm3: Raft<MemoryStorage> = nt.raft(1)
-    testing::expect_equal(sm3.read_states.len(), 2)
-    testing::expect_equal(sm3.read_states[1].index, windex)
-    testing::expect_equal(sm3.read_states[1].request_ctx, List<u8>.from(wctx))
+    testing::expect(sm3.read_states.len() == 2)
+    testing::expect(sm3.read_states[1].index == windex)
+    testing::expect(sm3.read_states[1].request_ctx == List<u8>.from(wctx))
 }
 
 fn remove_node(id: u64) raftpb::ConfChange {
@@ -2672,8 +2671,8 @@ test "TestReadOnlyForNewSingleVoterLeader" {
     let cc: raftpb::ConfChange = remove_node(2)
     nt.msg_hook = hide_commit_3_from_1
     nt->send([prop_of(2, conf_change_entry(cc)), new_prop(2, 2, "x")])
-    testing::expect_equal(nt.raft(1).raft_log.committed, 2)
-    testing::expect_equal(nt.raft(2).raft_log.committed, 3)
+    testing::expect(nt.raft(1).raft_log.committed == 2)
+    testing::expect(nt.raft(2).raft_log.committed == 3)
     nt->raft_mut(1)->apply_conf_change(cc.as_v2())
     nt->raft_mut(2)->apply_conf_change(cc.as_v2())
 
@@ -2757,8 +2756,8 @@ test "TestReadOnlyForRemovedLeader" {
 
     let cc: raftpb::ConfChange = remove_node(2)
     nt->send([prop_of(2, conf_change_entry(cc))])
-    testing::expect_equal(nt.raft(1).raft_log.committed, 2)
-    testing::expect_equal(nt.raft(2).raft_log.committed, 2)
+    testing::expect(nt.raft(1).raft_log.committed == 2)
+    testing::expect(nt.raft(2).raft_log.committed == 2)
     nt->raft_mut(1)->apply_conf_change(cc.as_v2())
     nt->raft_mut(2)->apply_conf_change(cc.as_v2())
 
@@ -2767,7 +2766,7 @@ test "TestReadOnlyForRemovedLeader" {
     a->become_leader()
     nt->send([new_prop(1, 1, "y")])
     let y: u64 = nt.raft(1).raft_log.last_index()
-    testing::expect_equal(nt.raft(1).raft_log.committed, y)
+    testing::expect(nt.raft(1).raft_log.committed == y)
 
     let wctx = "ctx"
     nt->send([read_index_req(2, wctx)])
@@ -2847,8 +2846,8 @@ test "TestLeaderAppResp" {
         try sm->step(m)
 
         let p: tracker::Progress = sm.trk.progress.at(2)
-        testing::expect_equal(p.matched, tt.wmatch)
-        testing::expect_equal(p.next, tt.wnext)
+        testing::expect(p.matched == tt.wmatch)
+        testing::expect(p.next == tt.wnext)
 
         let msgs: List<raftpb::Message> = sm->read_messages()
 
@@ -2890,7 +2889,7 @@ test "TestBcastBeat" {
     beat.type = raftpb::MessageType.MsgBeat
     if sm->step(beat).error != null {}
     let msgs: List<raftpb::Message> = sm->read_messages()
-    testing::expect_equal(msgs.len(), 2)
+    testing::expect(msgs.len() == 2)
 
     var want_commit_map = Map<u64, u64>.new()
     want_commit_map->put(2, math::min(sm.raft_log.committed, sm.trk.progress.at(2).matched))
@@ -3017,15 +3016,15 @@ test "TestSendAppendForProgressProbe" {
             must_append_entry(mut r, [data_entry("somedata")])
             r->send_append(2)
             let msgs: List<raftpb::Message> = r->read_messages()
-            testing::expect_equal(msgs.len(), 1)
-            testing::expect_equal(msgs[0].get_index(), 0)
+            testing::expect(msgs.len() == 1)
+            testing::expect(msgs[0].get_index() == 0)
         }
 
         testing::expect(r.trk.progress.at(2).msg_app_flow_paused)
         for _ in 0..<10 {
             must_append_entry(mut r, [data_entry("somedata")])
             r->send_append(2)
-            testing::expect_equal(r->read_messages().len(), 0)
+            testing::expect(r->read_messages().len() == 0)
         }
 
         for _ in 0..<r.heartbeat_timeout {
@@ -3034,14 +3033,14 @@ test "TestSendAppendForProgressProbe" {
         testing::expect(r.trk.progress.at(2).msg_app_flow_paused)
 
         let msgs: List<raftpb::Message> = r->read_messages()
-        testing::expect_equal(msgs.len(), 1)
-        testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgHeartbeat)
+        testing::expect(msgs.len() == 1)
+        testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgHeartbeat)
     }
 
     if r->step(new_message(2, 1, raftpb::MessageType.MsgHeartbeatResp)).error != null {}
     let msgs: List<raftpb::Message> = r->read_messages()
-    testing::expect_equal(msgs.len(), 1)
-    testing::expect_equal(msgs[0].get_index(), 0)
+    testing::expect(msgs.len() == 1)
+    testing::expect(msgs[0].get_index() == 0)
     testing::expect(r.trk.progress.at(2).msg_app_flow_paused)
 }
 
@@ -3105,9 +3104,9 @@ test "TestRecvMsgUnreachable" {
     if r->step(new_message(2, 1, raftpb::MessageType.MsgUnreachable)).error != null {}
 
     let pr2: tracker::Progress = r.trk.progress.at(2)
-    testing::expect_equal(pr2.state, tracker::StateType.Probe)
+    testing::expect(pr2.state == tracker::StateType.Probe)
     let wnext: u64 = pr2.matched + 1
-    testing::expect_equal(pr2.next, wnext)
+    testing::expect(pr2.next == wnext)
 }
 
 fn snapshot_of(index: u64, term: u64, voters: []u64) raftpb::Snapshot {
@@ -3129,15 +3128,15 @@ test "TestRestore" {
     )
     testing::expect(sm->restore(s))
 
-    testing::expect_equal(sm.raft_log.last_index(), s.metadata.get_index())
-    testing::expect_equal(try sm.raft_log.term(s.metadata.get_index()), s.metadata.get_term())
-    testing::expect_equal(sm.trk.voter_nodes(), s.metadata.conf_state.voters)
+    testing::expect(sm.raft_log.last_index() == s.metadata.get_index())
+    testing::expect(try sm.raft_log.term(s.metadata.get_index()) == s.metadata.get_term())
+    testing::expect(sm.trk.voter_nodes() == s.metadata.conf_state.voters)
 
     testing::expect(!sm->restore(s))
     for _ in 0..<sm.randomized_election_timeout {
         sm->tick()
     }
-    testing::expect_equal(sm.state, StateType.Follower)
+    testing::expect(sm.state == StateType.Follower)
 }
 
 fn snapshot_with_learners(voters: []u64, learners: []u64) raftpb::Snapshot {
@@ -3153,14 +3152,14 @@ test "TestRestoreWithLearner" {
     var sm: Raft<MemoryStorage> = new_test_learner_raft(3, 8, 2, own storage)
     testing::expect(sm->restore(s))
 
-    testing::expect_equal(sm.raft_log.last_index(), s.metadata.get_index())
-    testing::expect_equal(try sm.raft_log.term(s.metadata.get_index()), s.metadata.get_term())
+    testing::expect(sm.raft_log.last_index() == s.metadata.get_index())
+    testing::expect(try sm.raft_log.term(s.metadata.get_index()) == s.metadata.get_term())
 
     let sg: List<u64> = sm.trk.voter_nodes()
-    testing::expect_equal(sg.len(), s.metadata.conf_state.voters.len())
+    testing::expect(sg.len() == s.metadata.conf_state.voters.len())
 
     let lns: List<u64> = sm.trk.learner_nodes()
-    testing::expect_equal(lns.len(), s.metadata.conf_state.learners.len())
+    testing::expect(lns.len() == s.metadata.conf_state.learners.len())
 
     for n in s.metadata.conf_state.voters {
         testing::expect(!sm.trk.progress.at(n).is_learner)
@@ -3180,18 +3179,18 @@ test "TestRestoreWithVotersOutgoing" {
     var sm: Raft<MemoryStorage> = new_test_raft(1, 10, 1, own storage)
     testing::expect(sm->restore(s))
 
-    testing::expect_equal(sm.raft_log.last_index(), s.metadata.get_index())
-    testing::expect_equal(try sm.raft_log.term(s.metadata.get_index()), s.metadata.get_term())
+    testing::expect(sm.raft_log.last_index() == s.metadata.get_index())
+    testing::expect(try sm.raft_log.term(s.metadata.get_index()) == s.metadata.get_term())
 
     let sg: List<u64> = sm.trk.voter_nodes()
-    testing::expect_equal(sg, List<u64>.from([1, 2, 3, 4]))
+    testing::expect(sg == List<u64>.from([1, 2, 3, 4]))
 
     testing::expect(!sm->restore(s))
 
     for _ in 0..<sm.randomized_election_timeout {
         sm->tick()
     }
-    testing::expect_equal(sm.state, StateType.Follower)
+    testing::expect(sm.state == StateType.Follower)
 }
 
 test "TestRestoreVoterToLearner" {
@@ -3247,7 +3246,7 @@ test "TestLearnerReceiveSnapshot" {
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgBeat)])
 
-    testing::expect_equal(nt.raft(2).raft_log.committed, nt.raft(1).raft_log.committed)
+    testing::expect(nt.raft(2).raft_log.committed == nt.raft(1).raft_log.committed)
 }
 
 test "TestRestoreIgnoreSnapshot" {
@@ -3265,11 +3264,11 @@ test "TestRestoreIgnoreSnapshot" {
     var s: raftpb::Snapshot = snapshot_of(commit, 1, [1, 2])
 
     testing::expect(!sm->restore(s))
-    testing::expect_equal(sm.raft_log.committed, commit)
+    testing::expect(sm.raft_log.committed == commit)
 
     s.metadata.index = commit + 1
     testing::expect(!sm->restore(s))
-    testing::expect_equal(sm.raft_log.committed, commit + 1)
+    testing::expect(sm.raft_log.committed == commit + 1)
 }
 
 fn leader_after_snapshot() Raft<MemoryStorage> {
@@ -3297,8 +3296,8 @@ test "TestProvideSnap" {
     if sm->step(m).error != null {}
 
     let msgs: List<raftpb::Message> = sm->read_messages()
-    testing::expect_equal(msgs.len(), 1)
-    testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgSnap)
+    testing::expect(msgs.len() == 1)
+    testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgSnap)
 }
 
 test "TestIgnoreProvidingSnap" {
@@ -3311,7 +3310,7 @@ test "TestIgnoreProvidingSnap" {
 
     if sm->step(new_prop(1, 1, "somedata")).error != null {}
 
-    testing::expect_equal(sm->read_messages().len(), 0)
+    testing::expect(sm->read_messages().len() == 0)
 }
 
 test "TestRestoreFromSnapMsg" {
@@ -3328,7 +3327,7 @@ test "TestRestoreFromSnapMsg" {
     )
     if sm->step(m).error != null {}
 
-    testing::expect_equal(sm.lead, 1)
+    testing::expect(sm.lead == 1)
 }
 
 fn (nt: mut Network)->compact_leader(cs_voters: []u64) {
@@ -3367,7 +3366,7 @@ test "TestSlowNodeRestore" {
     nt->send([empty_prop()])
 
     nt->send([empty_prop()])
-    testing::expect_equal(nt.raft(3).raft_log.committed, nt.raft(1).raft_log.committed)
+    testing::expect(nt.raft(3).raft_log.committed == nt.raft(1).raft_log.committed)
 }
 
 fn empty_conf_change_entry() raftpb::Entry {
@@ -3385,8 +3384,8 @@ test "TestStepConfig" {
     r->become_leader()
     let index: u64 = r.raft_log.last_index()
     if r->step(prop_of(1, empty_conf_change_entry())).error != null {}
-    testing::expect_equal(r.raft_log.last_index(), index + 1)
-    testing::expect_equal(r.pending_conf_index, index + 1)
+    testing::expect(r.raft_log.last_index() == index + 1)
+    testing::expect(r.pending_conf_index == index + 1)
 }
 
 test "TestStepIgnoreConfig" {
@@ -3406,8 +3405,8 @@ test "TestStepIgnoreConfig" {
         raftpb::Entry{ term: 1, index: 3, type: raftpb::EntryType.Normal, data: null },
     ])
     let ents: List<raftpb::Entry> = try r.raft_log.entries(index + 1, NO_LIMIT)
-    testing::expect_equal(ents, wents)
-    testing::expect_equal(r.pending_conf_index, pending_conf_index)
+    testing::expect(ents == wents)
+    testing::expect(r.pending_conf_index == pending_conf_index)
 }
 
 struct NewLeaderPendingConfigCase {
@@ -3446,7 +3445,7 @@ test "TestAddNode" {
     var r: Raft<MemoryStorage> = new_test_raft(1, 10, 1, new_test_memory_storage([with_peers([1])]))
     r->apply_conf_change(conf_change_v2(2, raftpb::ConfChangeType.AddNode))
     let nodes: List<u64> = r.trk.voter_nodes()
-    testing::expect_equal(nodes, List<u64>.from([1, 2]))
+    testing::expect(nodes == List<u64>.from([1, 2]))
 }
 
 test "TestAddLearner" {
@@ -3454,7 +3453,7 @@ test "TestAddLearner" {
     r->apply_conf_change(conf_change_v2(2, raftpb::ConfChangeType.AddLearnerNode))
     testing::expect(!r.is_learner)
     let nodes: List<u64> = r.trk.learner_nodes()
-    testing::expect_equal(nodes, List<u64>.from([2]))
+    testing::expect(nodes == List<u64>.from([2]))
     testing::expect(r.trk.progress.at(2).is_learner)
 
     r->apply_conf_change(conf_change_v2(2, raftpb::ConfChangeType.AddNode))
@@ -3484,13 +3483,13 @@ test "TestAddNodeCheckQuorum" {
 
     r->tick()
 
-    testing::expect_equal(r.state, StateType.Leader)
+    testing::expect(r.state == StateType.Leader)
 
     for _ in 0..<r.election_timeout {
         r->tick()
     }
 
-    testing::expect_equal(r.state, StateType.Follower)
+    testing::expect(r.state == StateType.Follower)
 }
 
 test "TestRemoveNode" panics "removed all voters" {
@@ -3501,7 +3500,7 @@ test "TestRemoveNode" panics "removed all voters" {
         new_test_memory_storage([with_peers([1, 2])]),
     )
     r->apply_conf_change(conf_change_v2(2, raftpb::ConfChangeType.RemoveNode))
-    testing::expect_equal(r.trk.voter_nodes(), List<u64>.from([1]))
+    testing::expect(r.trk.voter_nodes() == List<u64>.from([1]))
 
     r->apply_conf_change(conf_change_v2(1, raftpb::ConfChangeType.RemoveNode))
 }
@@ -3514,9 +3513,9 @@ test "TestRemoveLearner" panics "removed all voters" {
         new_test_memory_storage([with_peers([1]), with_learners([2])]),
     )
     r->apply_conf_change(conf_change_v2(2, raftpb::ConfChangeType.RemoveNode))
-    testing::expect_equal(r.trk.voter_nodes(), List<u64>.from([1]))
+    testing::expect(r.trk.voter_nodes() == List<u64>.from([1]))
 
-    testing::expect_equal(r.trk.learner_nodes().len(), 0)
+    testing::expect(r.trk.learner_nodes().len() == 0)
 
     r->apply_conf_change(conf_change_v2(1, raftpb::ConfChangeType.RemoveNode))
 }
@@ -3579,16 +3578,16 @@ fn test_campaign_while_leader(pre_vote: bool) {
     )
     cfg.pre_vote = pre_vote
     var r: Raft<MemoryStorage> = Raft<MemoryStorage>.new(own cfg)
-    testing::expect_equal(r.state, StateType.Follower)
+    testing::expect(r.state == StateType.Follower)
     if r->step(new_message(1, 1, raftpb::MessageType.MsgHup)).error != null {}
     r->advance_messages_after_append()
-    testing::expect_equal(r.state, StateType.Leader)
+    testing::expect(r.state == StateType.Leader)
 
     let term: u64 = r.term
     if r->step(new_message(1, 1, raftpb::MessageType.MsgHup)).error != null {}
     r->advance_messages_after_append()
-    testing::expect_equal(r.state, StateType.Leader)
-    testing::expect_equal(r.term, term)
+    testing::expect(r.state == StateType.Leader)
+    testing::expect(r.term == term)
 }
 
 fn anonymous_prop(e: own raftpb::Entry) raftpb::Message {
@@ -3607,7 +3606,7 @@ test "TestCommitAfterRemoveNode" {
     let cc: raftpb::ConfChange = remove_node(2)
     if r->step(anonymous_prop(conf_change_entry(cc))).error != null {}
 
-    testing::expect_equal(next_ents(mut r).len(), 0)
+    testing::expect(next_ents(mut r).len() == 0)
     let cc_index: u64 = r.raft_log.last_index()
 
     let hello = raftpb::Entry{ type: raftpb::EntryType.Normal, data: List<u8>.from("hello"), .. }
@@ -3617,16 +3616,16 @@ test "TestCommitAfterRemoveNode" {
     ack.index = cc_index
     if r->step(ack).error != null {}
     var ents: List<raftpb::Entry> = next_ents(mut r)
-    testing::expect_equal(ents.len(), 2)
-    testing::expect_equal(ents[0].get_type(), raftpb::EntryType.Normal)
+    testing::expect(ents.len() == 2)
+    testing::expect(ents[0].get_type() == raftpb::EntryType.Normal)
     testing::expect(ents[0].data == null)
-    testing::expect_equal(ents[1].get_type(), raftpb::EntryType.ConfChange)
+    testing::expect(ents[1].get_type() == raftpb::EntryType.ConfChange)
 
     r->apply_conf_change(cc.as_v2())
     ents = next_ents(mut r)
-    testing::expect_equal(ents.len(), 1)
-    testing::expect_equal(ents[0].get_type(), raftpb::EntryType.Normal)
-    testing::expect_equal(String.over(ents[0].get_data()), "hello")
+    testing::expect(ents.len() == 1)
+    testing::expect(ents[0].get_type() == raftpb::EntryType.Normal)
+    testing::expect(String.over(ents[0].get_data()) == "hello")
 }
 
 test "appliedTo leaves an auto-leave joint configuration" {
@@ -3651,37 +3650,37 @@ test "appliedTo leaves an auto-leave joint configuration" {
     r.logger->take()
 
     r->applied_to(0, 0)
-    testing::expect_equal(r.raft_log.last_index(), 2)
-    testing::expect_equal(r.pending_conf_index, 2)
+    testing::expect(r.raft_log.last_index() == 2)
+    testing::expect(r.pending_conf_index == 2)
     let ents: List<raftpb::Entry> = try r.raft_log.entries(2, NO_LIMIT)
-    testing::expect_equal(ents[0].get_type(), raftpb::EntryType.ConfChangeV2)
-    testing::expect_equal(ents[0].get_data().len(), 0)
+    testing::expect(ents[0].get_type() == raftpb::EntryType.ConfChangeV2)
+    testing::expect(ents[0].get_data().len() == 0)
     let lines: List<LogLine> = r.logger->take()
-    testing::expect_equal(lines.len(), 1)
-    testing::expect_equal(
-        lines[0].text,
-        "initiating automatic transition out of joint configuration voters=(1 2 3 4)&&(1 2 3) autoleave",
+    testing::expect(lines.len() == 1)
+    testing::expect(
+        lines[0].text
+        == "initiating automatic transition out of joint configuration voters=(1 2 3 4)&&(1 2 3) autoleave",
     )
 
     r->applied_to(0, 0)
-    testing::expect_equal(r.raft_log.last_index(), 2)
+    testing::expect(r.raft_log.last_index() == 2)
 
     r.pending_conf_index = 0
     r.lead_transferee = 2
     r.logger->enable_debug()
     r->applied_to(0, 0)
-    testing::expect_equal(r.raft_log.last_index(), 2)
+    testing::expect(r.raft_log.last_index() == 2)
     let dropped: List<LogLine> = r.logger->take()
-    testing::expect_equal(
-        dropped[dropped.len() - 1].text,
-        "not initiating automatic transition out of joint configuration voters=(1 2 3 4)&&(1 2 3) autoleave: raft proposal dropped",
+    testing::expect(
+        dropped[dropped.len() - 1].text
+        == "not initiating automatic transition out of joint configuration voters=(1 2 3 4)&&(1 2 3) autoleave: raft proposal dropped",
     )
 }
 
 fn check_leader_transfer_state(r: Raft<MemoryStorage>, state: StateType, lead: u64) {
-    testing::expect_equal(r.state, state)
-    testing::expect_equal(r.lead, lead)
-    testing::expect_equal(r.lead_transferee, NONE)
+    testing::expect(r.state == state)
+    testing::expect(r.lead == lead)
+    testing::expect(r.lead_transferee == NONE)
 }
 
 fn transfer_network() Network {
@@ -3693,7 +3692,7 @@ fn transfer_network() Network {
 test "TestLeaderTransferToUpToDateNode" {
     var nt: Network = transfer_network()
 
-    testing::expect_equal(nt.raft(1).lead, 1)
+    testing::expect(nt.raft(1).lead == 1)
 
     nt->send([new_message(2, 1, raftpb::MessageType.MsgTransferLeader)])
 
@@ -3709,7 +3708,7 @@ test "TestLeaderTransferToUpToDateNode" {
 test "TestLeaderTransferToUpToDateNodeFromFollower" {
     var nt: Network = transfer_network()
 
-    testing::expect_equal(nt.raft(1).lead, 1)
+    testing::expect(nt.raft(1).lead == 1)
 
     nt->send([new_message(2, 2, raftpb::MessageType.MsgTransferLeader)])
 
@@ -3734,7 +3733,7 @@ test "TestLeaderTransferWithCheckQuorum" {
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Leader)
 
     nt->send([new_message(2, 1, raftpb::MessageType.MsgTransferLeader)])
 
@@ -3754,7 +3753,7 @@ test "TestLeaderTransferToSlowFollower" {
     nt->send([empty_prop()])
 
     nt->recover()
-    testing::expect_equal(nt.raft(1).trk.progress.at(3).matched, 1)
+    testing::expect(nt.raft(1).trk.progress.at(3).matched == 1)
 
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
 
@@ -3775,11 +3774,11 @@ test "TestLeaderTransferAfterSnapshot" {
     nt->compact_leader(voters)
 
     nt->recover()
-    testing::expect_equal(nt.raft(1).trk.progress.at(3).matched, 1)
+    testing::expect(nt.raft(1).trk.progress.at(3).matched == 1)
 
     nt.msg_hook = drop_app_resp_from_3
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Leader)
     let filtered: ?raftpb::Message = nt.hook_dropped->pop()
     if filtered == null {
         panic("no MsgAppResp from 3 dropped")
@@ -3821,12 +3820,12 @@ test "TestLeaderTransferTimeout" {
 
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
     let lead: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
-    testing::expect_equal(lead.lead_transferee, 3)
+    testing::expect(lead.lead_transferee == 3)
 
     for _ in 0..<lead.heartbeat_timeout {
         lead->tick()
     }
-    testing::expect_equal(lead.lead_transferee, 3)
+    testing::expect(lead.lead_transferee == 3)
 
     for _ in 0..<(lead.election_timeout - lead.heartbeat_timeout) {
         lead->tick()
@@ -3848,13 +3847,13 @@ test "TestLeaderTransferIgnoreProposal" {
     next_ents(mut nt->raft_mut(1))
 
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
-    testing::expect_equal(nt.raft(1).lead_transferee, 3)
+    testing::expect(nt.raft(1).lead_transferee == 3)
 
     nt->send([empty_prop()])
     let err: !StepError = nt->raft_mut(1)->step(empty_prop())
     testing::expect(err.error == StepError.ProposalDropped)
 
-    testing::expect_equal(nt.raft(1).trk.progress.at(1).matched, 1)
+    testing::expect(nt.raft(1).trk.progress.at(1).matched == 1)
 }
 
 test "TestLeaderTransferReceiveHigherTermVote" {
@@ -3863,7 +3862,7 @@ test "TestLeaderTransferReceiveHigherTermVote" {
     nt->isolate(3)
 
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
-    testing::expect_equal(nt.raft(1).lead_transferee, 3)
+    testing::expect(nt.raft(1).lead_transferee == 3)
 
     var hup: raftpb::Message = new_message(2, 2, raftpb::MessageType.MsgHup)
     hup.index = 1
@@ -3879,7 +3878,7 @@ test "TestLeaderTransferRemoveNode" {
     nt->ignore(raftpb::MessageType.MsgTimeoutNow)
 
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
-    testing::expect_equal(nt.raft(1).lead_transferee, 3)
+    testing::expect(nt.raft(1).lead_transferee == 3)
 
     nt->raft_mut(1)->apply_conf_change(conf_change_v2(3, raftpb::ConfChangeType.RemoveNode))
 
@@ -3892,7 +3891,7 @@ test "TestLeaderTransferDemoteNode" {
     nt->ignore(raftpb::MessageType.MsgTimeoutNow)
 
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
-    testing::expect_equal(nt.raft(1).lead_transferee, 3)
+    testing::expect(nt.raft(1).lead_transferee == 3)
 
     let lead: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     lead->apply_conf_change(
@@ -3915,7 +3914,7 @@ test "TestLeaderTransferBack" {
     nt->isolate(3)
 
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
-    testing::expect_equal(nt.raft(1).lead_transferee, 3)
+    testing::expect(nt.raft(1).lead_transferee == 3)
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgTransferLeader)])
 
@@ -3928,7 +3927,7 @@ test "TestLeaderTransferSecondTransferToAnotherNode" {
     nt->isolate(3)
 
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
-    testing::expect_equal(nt.raft(1).lead_transferee, 3)
+    testing::expect(nt.raft(1).lead_transferee == 3)
 
     nt->send([new_message(2, 1, raftpb::MessageType.MsgTransferLeader)])
 
@@ -3941,7 +3940,7 @@ test "TestLeaderTransferSecondTransferToSameNode" {
     nt->isolate(3)
 
     nt->send([new_message(3, 1, raftpb::MessageType.MsgTransferLeader)])
-    testing::expect_equal(nt.raft(1).lead_transferee, 3)
+    testing::expect(nt.raft(1).lead_transferee == 3)
 
     let lead: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     for _ in 0..<lead.heartbeat_timeout {
@@ -3968,7 +3967,7 @@ test "TestTransferNonMember" {
 
     if r->step(new_message(2, 1, raftpb::MessageType.MsgVoteResp)).error != null {}
     if r->step(new_message(3, 1, raftpb::MessageType.MsgVoteResp)).error != null {}
-    testing::expect_equal(r.state, StateType.Follower)
+    testing::expect(r.state == StateType.Follower)
 }
 
 test "TestNodeWithSmallerTermCanCompleteElection" {
@@ -3978,11 +3977,11 @@ test "TestNodeWithSmallerTermCanCompleteElection" {
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
+    testing::expect(nt.raft(1).state == StateType.Leader)
+    testing::expect(nt.raft(2).state == StateType.Follower)
 
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
-    testing::expect_equal(nt.raft(3).state, StateType.PreCandidate)
+    testing::expect(nt.raft(3).state == StateType.PreCandidate)
 
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
@@ -4011,19 +4010,19 @@ test "TestPreVoteWithSplitVote" {
         new_message(3, 3, raftpb::MessageType.MsgHup),
     ])
 
-    testing::expect_equal(nt.raft(2).term, 3)
-    testing::expect_equal(nt.raft(3).term, 3)
+    testing::expect(nt.raft(2).term == 3)
+    testing::expect(nt.raft(3).term == 3)
 
-    testing::expect_equal(nt.raft(2).state, StateType.Candidate)
-    testing::expect_equal(nt.raft(3).state, StateType.Candidate)
+    testing::expect(nt.raft(2).state == StateType.Candidate)
+    testing::expect(nt.raft(3).state == StateType.Candidate)
 
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(2).term, 4)
-    testing::expect_equal(nt.raft(3).term, 4)
+    testing::expect(nt.raft(2).term == 4)
+    testing::expect(nt.raft(3).term == 4)
 
-    testing::expect_equal(nt.raft(2).state, StateType.Leader)
-    testing::expect_equal(nt.raft(3).state, StateType.Follower)
+    testing::expect(nt.raft(2).state == StateType.Leader)
+    testing::expect(nt.raft(3).state == StateType.Follower)
 }
 
 test "TestPreVoteWithCheckQuorum" {
@@ -4062,13 +4061,13 @@ test "TestLearnerCampaign" {
 
     testing::expect(nt.raft(2).is_learner)
 
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
+    testing::expect(nt.raft(2).state == StateType.Follower)
 
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
     testing::expect(nt.raft(1).state == StateType.Leader && nt.raft(1).lead == 1)
 
     nt->send([new_message(1, 2, raftpb::MessageType.MsgTimeoutNow)])
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
+    testing::expect(nt.raft(2).state == StateType.Follower)
 }
 
 fn new_pre_vote_migration_cluster() Network {
@@ -4100,8 +4099,8 @@ test "TestPreVoteMigrationCanCompleteElection" {
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
 
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
-    testing::expect_equal(nt.raft(3).state, StateType.PreCandidate)
+    testing::expect(nt.raft(2).state == StateType.Follower)
+    testing::expect(nt.raft(3).state == StateType.PreCandidate)
 
     nt->send([new_message(3, 3, raftpb::MessageType.MsgHup)])
     nt->send([new_message(2, 2, raftpb::MessageType.MsgHup)])
@@ -4122,14 +4121,14 @@ test "TestPreVoteMigrationWithFreeStuckPreCandidate" {
 
     nt->send([nt.heartbeat_from_1(3)])
 
-    testing::expect_equal(nt.raft(1).state, StateType.Follower)
-    testing::expect_equal(nt.raft(3).term, nt.raft(1).term)
+    testing::expect(nt.raft(1).state == StateType.Follower)
+    testing::expect(nt.raft(3).term == nt.raft(1).term)
 }
 
 fn test_conf_change_check_before_campaign(v2: bool) {
     var nt: Network = new_network(List<?StateMachine>.from([null, null, null]))
     nt->send([new_message(1, 1, raftpb::MessageType.MsgHup)])
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Leader)
 
     let cc: raftpb::ConfChange = remove_node(2)
     var e: raftpb::Entry = conf_change_entry(cc)
@@ -4142,26 +4141,26 @@ fn test_conf_change_check_before_campaign(v2: bool) {
     for _ in 0..<n2.randomized_election_timeout {
         n2->tick()
     }
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
+    testing::expect(nt.raft(2).state == StateType.Follower)
 
     nt->send([new_message(2, 1, raftpb::MessageType.MsgTransferLeader)])
-    testing::expect_equal(nt.raft(1).state, StateType.Leader)
-    testing::expect_equal(nt.raft(2).state, StateType.Follower)
+    testing::expect(nt.raft(1).state == StateType.Leader)
+    testing::expect(nt.raft(2).state == StateType.Follower)
 
     nt->raft_mut(1)->tick_election_timeout()
 
     next_ents(mut nt->raft_mut(2))
 
     nt->send([new_message(2, 1, raftpb::MessageType.MsgTransferLeader)])
-    testing::expect_equal(nt.raft(1).state, StateType.Follower)
-    testing::expect_equal(nt.raft(2).state, StateType.Leader)
+    testing::expect(nt.raft(1).state == StateType.Follower)
+    testing::expect(nt.raft(2).state == StateType.Leader)
 
     let n1: mut Raft<MemoryStorage> = mut nt->raft_mut(1)
     next_ents(mut n1)
     for _ in 0..<n1.randomized_election_timeout {
         n1->tick()
     }
-    testing::expect_equal(n1.state, StateType.Candidate)
+    testing::expect(n1.state == StateType.Candidate)
 }
 
 test "TestConfChangeCheckBeforeCampaign" {
@@ -4293,21 +4292,21 @@ test "TestFastLogRejection" {
         if msgs.len() != 1 {
             panic("#${i}: can't read 1 message from peer 2")
         }
-        testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgHeartbeatResp)
+        testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgHeartbeatResp)
 
         try n1->step(msgs[0])
         msgs = n1->read_messages()
         if msgs.len() != 1 {
             panic("#${i}: can't read 1 message from peer 1")
         }
-        testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgApp)
+        testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgApp)
 
         try n2->step(msgs[0])
         msgs = n2->read_messages()
         if msgs.len() != 1 {
             panic("#${i}: can't read 1 message from peer 2")
         }
-        testing::expect_equal(msgs[0].get_type(), raftpb::MessageType.MsgAppResp)
+        testing::expect(msgs[0].get_type() == raftpb::MessageType.MsgAppResp)
         if !msgs[0].get_reject() {
             panic("#${i}: expected rejected append response from peer 2")
         }
@@ -4358,21 +4357,21 @@ test "TestLogReplicationWithReorderedMessage" {
     if r2->step(req2).error != null {}
     let resp2: raftpb::Message = expect_one_message(mut r2)
     testing::expect(resp2.get_reject())
-    testing::expect_equal(resp2.get_reject_hint(), 0)
-    testing::expect_equal(resp2.get_index(), 2)
+    testing::expect(resp2.get_reject_hint() == 0)
+    testing::expect(resp2.get_index() == 2)
 
     if r2->step(req1).error != null {}
     var m: raftpb::Message = expect_one_message(mut r2)
     testing::expect(!m.get_reject())
-    testing::expect_equal(m.get_index(), 2)
+    testing::expect(m.get_index() == 2)
     if r1->step(m).error != null {}
     m = expect_one_message(mut r1)
-    testing::expect_equal(r1.trk.progress.at(2).matched, 2)
+    testing::expect(r1.trk.progress.at(2).matched == 2)
 
     if r1->step(new_message(2, 1, raftpb::MessageType.MsgUnreachable)).error != null {}
-    testing::expect_equal(r1.trk.progress.at(2).state, tracker::StateType.Probe)
+    testing::expect(r1.trk.progress.at(2).state == tracker::StateType.Probe)
 
     if r1->step(resp2).error != null {}
     m = expect_one_message(mut r1)
-    testing::expect_equal(m.get_index(), r1.trk.progress.at(2).matched)
+    testing::expect(m.get_index() == r1.trk.progress.at(2).matched)
 }

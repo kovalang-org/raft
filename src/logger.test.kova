@@ -6,20 +6,19 @@ test "logger keeps lines at or above its level" {
     l->info("one")
     l->warning("two")
     l->error("three")
-    testing::expect_equal(l.lines().len(), 3)
-    testing::expect_equal("${l.lines()[0]}", "INFO: one")
-    testing::expect_equal("${l.lines()[1]}", "WARN: two")
-    testing::expect_equal("${l.lines()[2]}", "ERROR: three")
+    testing::expect(l.lines().len() == 3)
+    testing::expect("${l.lines()[0]}" == "INFO: one")
+    testing::expect("${l.lines()[1]}" == "WARN: two")
+    testing::expect("${l.lines()[2]}" == "ERROR: three")
 
     let taken: List<LogLine> = l->take()
-    testing::expect_equal(taken.len(), 3)
-    testing::expect_equal(l.lines().len(), 0)
+    testing::expect(taken.len() == 3)
+    testing::expect(l.lines().len() == 0)
 
     l->enable_debug()
     l->debug("shown")
-    testing::expect_equal(
-        l.lines().clone(),
-        List<LogLine>.from([LogLine{ level: LogLevel.Debug, text: "shown" }]),
+    testing::expect(
+        l.lines().clone() == List<LogLine>.from([LogLine{ level: LogLevel.Debug, text: "shown" }]),
     )
 }
 
@@ -27,5 +26,5 @@ test "discard logger keeps nothing" {
     var l = Logger.discard()
     l->error("dropped")
     l->log(LogLevel.Fatal, "dropped")
-    testing::expect_equal(l.lines().len(), 0)
+    testing::expect(l.lines().len() == 0)
 }
