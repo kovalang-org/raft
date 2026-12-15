@@ -13,9 +13,10 @@
 // limitations under the License.
 //
 // Ported to Kova from etcd-io/raft quorum/quorum.go; modified.
-//
+
 // Commit indexes and vote outcomes of majority and joint (two-majority)
 // configurations.
+
 import std
 
 // A Raft log position.

@@ -13,7 +13,7 @@
 // permissions and limitations under the License.
 //
 // Ported to Kova from cockroachdb/datadriven datadriven.go; modified.
-//
+
 // Runs scenario files for tests: the part of cockroachdb/datadriven (v1.0.3) that raft's
 // tests use.
 //
@@ -31,6 +31,7 @@
 // `run_test` hands each directive to a `Handler` as a `TestData` and compares what it
 // returns with the expected output; with `DATADRIVEN_REWRITE=1` in the environment, it
 // writes the outputs into the file instead.
+
 import std
 import std::env
 import std::fs

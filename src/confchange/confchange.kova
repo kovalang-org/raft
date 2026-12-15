@@ -13,10 +13,11 @@
 // limitations under the License.
 //
 // Ported to Kova from etcd-io/raft confchange/confchange.go; modified.
-//
+
 // Changes a tracker's configuration, simply or through a joint configuration,
 // refusing invalid changes before they take effect; and rebuilds one from a
 // `raftpb::ConfState`.
+
 import raft::raftpb
 import raft::tracker
 import std
