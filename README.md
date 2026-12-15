@@ -2,9 +2,6 @@
 
 **The Raft consensus library from [etcd-io/raft](https://github.com/etcd-io/raft), ported to [Kova](https://github.com/kovalang-org/kova).**
 
-> [!IMPORTANT]
-> This is a port of etcd-io/raft at commit `2acdff9d79e3`, and it doesn't follow later upstream changes. Kova is experimental, so you'll need exactly Kova 0.1.0. Currently, only Linux (`x86-64`, `arm64`) and macOS (Apple silicon) are supported. See [Status](#status).
-
 The port keeps upstream's behaviour and holds itself to upstream's own tests:
 
 1. **Same behaviour**: all 41 of upstream's scenario files pass byte for byte, and 246 of upstream's 261 tests are ported one for one. The other 15 are listed in [PORTING.md](PORTING.md#not-ported) with the reason.
@@ -22,7 +19,7 @@ The agents had never seen Kova before. They were told to learn it only from `kov
 
 ## Quick Start
 
-You'll need [Kova](https://github.com/kovalang-org/kova) 0.1.0. Install it with:
+You'll need [Kova](https://github.com/kovalang-org/kova) 0.1.0, on Linux (`x86-64`, `arm64`) or macOS (Apple silicon). Install it with:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kovalang-org/kova/main/install.sh | KOVA_VERSION=0.1.0 sh
