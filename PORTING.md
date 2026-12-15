@@ -1,6 +1,6 @@
 # Porting notes
 
-How this port of [etcd-io/raft](https://github.com/etcd-io/raft) at `2acdff9d79e3` differs in shape from the Go. Layout, file names, test names and how to run the tests: `AGENTS.md` "Build and test". Upstream's code is Copyright The etcd Authors under the Apache License 2.0 (`LICENSE`); `src/datadriven/` follows cockroachdb/datadriven v1.0.3, Copyright The Cockroach Authors, same licence; each ported file keeps its Go file's header (`AGENTS.md` "Porting rules").
+How this port of [etcd-io/raft](https://github.com/etcd-io/raft) at `2acdff9d79e3` differs in shape from the Go. Layout, file names, test names and how to run the tests: `AGENTS.md` "Build and test". Upstream's code is Copyright The etcd Authors under the Apache License 2.0 (`LICENSE`); `src/datadriven/` follows cockroachdb/datadriven v1.0.3, Copyright The Cockroach Authors, same licence; each ported file keeps its Go file's header (`AGENTS.md` "Licence").
 
 `tools/inventory.sh` checks that every upstream `.go` file and `Test`/`Benchmark`/`Example` function is ported or listed below; `tools/line-counts.sh` prints the last section's table.
 
