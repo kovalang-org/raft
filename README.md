@@ -3,7 +3,7 @@
 **The Raft consensus library from [etcd-io/raft](https://github.com/etcd-io/raft), ported to [Kova](https://github.com/kovalang-org/kova).**
 
 > [!IMPORTANT]
-> This is a port of etcd-io/raft at commit `2acdff9d79e3`, and it doesn't follow later upstream changes. Kova is experimental, so you'll need the exact Kova commit this repository pins. Currently, only Linux (`x86-64`, `arm64`) and macOS (Apple silicon) are supported. See [Status](#status).
+> This is a port of etcd-io/raft at commit `2acdff9d79e3`, and it doesn't follow later upstream changes. Kova is experimental, so you'll need exactly Kova 0.1.0. Currently, only Linux (`x86-64`, `arm64`) and macOS (Apple silicon) are supported. See [Status](#status).
 
 The port keeps upstream's behaviour and holds itself to upstream's own tests:
 
@@ -22,7 +22,13 @@ The agents had never seen Kova before. They were told to learn it only from `kov
 
 ## Quick Start
 
-You'll need Kova at the commit in [`kova-commit`](kova-commit). Set `KOVA` to the Kova executable or link `.kova` to its installation directory, then from the repository root:
+You'll need [Kova](https://github.com/kovalang-org/kova) 0.1.0. Install it with:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kovalang-org/kova/main/install.sh | KOVA_VERSION=0.1.0 sh
+```
+
+`tools/kova` runs the `kova` on your `PATH` and refuses any other version; set `KOVA` to a `kova` executable, or link `.kova` to a directory holding `bin/kova`, to use that one instead. From the repository root:
 
 ```sh
 # Run every test, then again as a release build:
@@ -34,7 +40,17 @@ tools/fetch-upstream.sh
 tools/check-testdata.sh
 ```
 
-To use it from your own Kova package, add a checkout as a path dependency (`kova add ../raft`), then `import raft`.
+### Use from Kova
+
+From your own Kova package:
+
+```sh
+kova add https://github.com/kovalang-org/raft@0.1.0
+```
+
+This writes `raft = { git = …, version = "0.1.0", hash = … }` under `[deps]`. To work on raft and your package side by side, add a checkout as a path dependency instead: `kova add ../raft`.
+
+Then `import raft` gives the `RawNode` API, and `import raft::raftpb` its message types.
 
 ## Side by Side
 
@@ -108,7 +124,7 @@ Go's `(value, ok)` pair becomes an optional (`?bool`), and a map used as a set b
 
 - **Complete**: every upstream source file and test is ported or listed. `tools/inventory.sh` checks this.
 - **Frozen at upstream `2acdff9d79e3`**: later upstream changes aren't ported.
-- **Not used in production**: there are no releases, and Kova itself is experimental.
+- **Not used in production**: v0.1.0 is the first release, and Kova itself is experimental.
 
 ## Docs
 
