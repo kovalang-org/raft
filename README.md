@@ -19,10 +19,10 @@ The agents had never seen Kova before. They were told to learn it only from `kov
 
 ## Quick Start
 
-You'll need [Kova](https://github.com/kovalang-org/kova) 0.1.0, on Linux (`x86-64`, `arm64`) or macOS (Apple silicon). Install it with:
+You'll need [Kova](https://github.com/kovalang-org/kova) 0.3.0, on Linux (`x86-64`, `arm64`) or macOS (Apple silicon). Install it with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kovalang-org/kova/main/install.sh | KOVA_VERSION=0.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/kovalang-org/kova/v0.3.0/install.sh | KOVA_VERSION=0.3.0 sh
 ```
 
 `tools/kova` runs the `kova` on your `PATH` and refuses any other version; set `KOVA` to a `kova` executable, or link `.kova` to a directory holding `bin/kova`, to use that one instead. From the repository root:
@@ -42,10 +42,10 @@ tools/check-testdata.sh
 From your own Kova package:
 
 ```sh
-kova add https://github.com/kovalang-org/raft@0.1.0
+kova add https://github.com/kovalang-org/raft@0.1.1
 ```
 
-This writes `raft = { git = …, version = "0.1.0", hash = … }` under `[deps]`. To work on raft and your package side by side, add a checkout as a path dependency instead: `kova add ../raft`.
+This writes `raft = { git = …, version = "0.1.1", hash = … }` under `[deps]`. To work on raft and your package side by side, add a checkout as a path dependency instead: `kova add ../raft`.
 
 Then `import raft` gives the `RawNode` API, and `import raft::raftpb` its message types.
 
@@ -115,13 +115,11 @@ pub fn (c: MajorityConfig).vote_result(votes: Map<u64, bool>) VoteResult {
 
 Go's `(value, ok)` pair becomes an optional (`?bool`), and a map used as a set becomes a struct holding a `Set`. [PORTING.md](PORTING.md#go-shape--kova-shape) lists every change of this kind.
 
-<!-- TODO(v0.1): Benchmarks: the 16-task swarm, Kova vs etcd-io/raft (Go) vs raft-rs (Rust), rerun on Kova v0.1, with the driver in bench/. -->
-
 ## Status
 
 - **Complete**: every upstream source file and test is ported or listed. `tools/inventory.sh` checks this.
 - **Frozen at upstream `2acdff9d79e3`**: later upstream changes aren't ported.
-- **Not used in production**: v0.1.0 is the first release, and Kova itself is experimental.
+- **Not used in production**: Kova itself is experimental.
 
 ## Docs
 

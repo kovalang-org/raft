@@ -1,15 +1,10 @@
-<!-- ape -->
-Private docs + task board: if `ape/` exists, run `ape`, then read `ape/_FRAMEWORK.md` and `ape/PROJECT.md`; they
-add to this file, which holds the rules shared with everyone working on the code.
-<!-- /ape -->
-
 # raft
 
 A Kova port of [etcd-io/raft](https://github.com/etcd-io/raft) at `2acdff9d79e3`. It ports the decision logic only (no network, no disk) and keeps upstream's behaviour, tests and scenario files. `tools/fetch-upstream.sh` puts upstream's Go in `upstream/etcd-raft/`, a read-only reference that git ignores.
 
 ## Build and test
 
-- `tools/kova` runs `$KOVA`, else `.kova/bin/kova`, which must be the Kova commit in `kova-commit`.
+- `tools/kova` runs `$KOVA`, else `.kova/bin/kova`, else `kova` on the `PATH`. It must be the Kova release in `kova-version`.
 - Learn Kova from `tools/kova doc` (start there; also `doc <topic>`, `doc --search <words>`, `doc --src <name>`), `tools/kova --help` and the compiler's errors. `--apply=<code>` applies a suggested fix.
 - Run `tools/kova check`, `tools/kova test` and `tools/kova test --release` from the root. Narrow a run with a path (`src/quorum`, `src/quorum/majority.test.kova`) or `--name='<exact test name>'`.
 - Package `raft`. Upstream's root package is `src/*.kova`; each Go package is a module `src/<pkg>/`; `src/datadriven/` runs the scenario files. `x.go` becomes `x.kova`, `x_test.go` becomes `x.test.kova`, `raft.pb.go` becomes `raft_pb.kova`.
