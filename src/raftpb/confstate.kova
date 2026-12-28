@@ -30,8 +30,8 @@ pub fn (e: NotEquivalent).format(out: mut String) {
     )
 }
 
-// Fails unless both describe the same configuration: the same lists in any order,
-// a null `auto_leave` as false.
+// Fails unless both describe the same configuration: the same lists in any order, a null
+// `auto_leave` as false.
 pub fn (cs: ConfState).equivalent(cs2: ConfState) !NotEquivalent {
     let cs1v: ConfState = cs.normalized()
     let cs2v: ConfState = cs2.normalized()

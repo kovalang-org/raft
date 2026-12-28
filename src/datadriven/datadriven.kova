@@ -14,8 +14,7 @@
 //
 // Ported to Kova from cockroachdb/datadriven datadriven.go; modified.
 
-// Runs scenario files for tests: the part of cockroachdb/datadriven (v1.0.3) that raft's
-// tests use.
+// Runs scenario files for tests: the part of cockroachdb/datadriven (v1.0.3) that raft's tests use.
 //
 // A file is a sequence of directives:
 //
@@ -25,12 +24,12 @@
 //     ----
 //     <expected output, up to the first blank line>
 //
-// Expected output holding blank lines sits between `----` `----` lines and ends with
-// `----` `----` and a blank line. A directive line ending in `\` continues on the next.
+// Expected output holding blank lines sits between `----` `----` lines and ends with `----` `----`
+// and a blank line. A directive line ending in `\` continues on the next.
 //
-// `run_test` hands each directive to a `Handler` as a `TestData` and compares what it
-// returns with the expected output; with `DATADRIVEN_REWRITE=1` in the environment, it
-// writes the outputs into the file instead.
+// `run_test` hands each directive to a `Handler` as a `TestData` and compares what it returns with
+// the expected output; with `DATADRIVEN_REWRITE=1` in the environment, it writes the outputs into
+// the file instead.
 
 import std
 import std::env
@@ -68,11 +67,10 @@ const MAX_FILE_SIZE: usize = 16 << 20
 
 const REWRITE_ENV: String = "DATADRIVEN_REWRITE"
 
-// Runs each directive of the scenario file at `path` through `h`; panics at the first output
-// that differs from the expected one, showing the difference. With `DATADRIVEN_REWRITE=1` in
-// the environment, writes the outputs into the file instead. Each directive's `pos` and
-// `full_cmd()` go to stderr before it runs, so a failed test's stderr ends with the directive
-// it failed in.
+// Runs each directive of the scenario file at `path` through `h`; panics at the first output that
+// differs from the expected one, showing the difference. With `DATADRIVEN_REWRITE=1` in the
+// environment, writes the outputs into the file instead. Each directive's `pos` and `full_cmd()` go
+// to stderr before it runs, so a failed test's stderr ends with the directive it failed in.
 pub fn run_test(path: String, h: mut Handler, io: std::Io) !std::IoError {
     var file = try fs::FileReader.open(path, io)
     let text: String = try file->read_all(MAX_FILE_SIZE, io)
@@ -185,8 +183,8 @@ fn indent_lines(s: String) String {
     return out
 }
 
-// The names in `dir`, sorted, skipping hidden and editor temporary files (`.x`, `x~`, `#x#`);
-// empty when `dir` is missing.
+// The names in `dir`, sorted, skipping hidden and editor temporary files (`.x`, `x~`, `#x#`); empty
+// when `dir` is missing.
 pub fn files(dir: String, io: std::Io) List<String>!std::IoError {
     var names = List<String>.new()
     let entries: List<fs::DirEntry> = try fs::readdir(dir, io) ?? List<fs::DirEntry>.new()
@@ -235,8 +233,8 @@ pub fn (d: TestData).arg(key: String) ?CmdArg in d {
     return null
 }
 
-// The value of argument `key`, trimmed; panics, naming `pos`, unless `key` is there with
-// exactly one value.
+// The value of argument `key`, trimmed; panics, naming `pos`, unless `key` is there with exactly
+// one value.
 pub fn (d: TestData).scan_string(key: String) String in d {
     return d.single_arg(key).scan_string(0)
 }

@@ -49,17 +49,17 @@ pub struct InitialState {
     pub conf_state: raftpb::ConfState,
 }
 
-// The log and state the application persisted, which raft reads. The application
-// writes to it itself, through `RawNode->storage`.
+// The log and state the application persisted, which raft reads. The application writes to it
+// itself, through `RawNode->storage`.
 pub interface Storage {
     fn (s: Self).initial_state() InitialState!StorageError
 
-    // The entries in [lo, hi), cut to `max_size` bytes but at least one. `Compacted` if
-    // `lo` is compacted, `Unavailable` if an entry in the range is missing.
+    // The entries in [lo, hi), cut to `max_size` bytes but at least one. `Compacted` if `lo` is
+    // compacted, `Unavailable` if an entry in the range is missing.
     fn (s: Self).entries(lo: u64, hi: u64, max_size: u64) List<raftpb::Entry>!StorageError
 
-    // The term of entry `i`, from `first_index() - 1` (kept for matching though that
-    // entry is compacted) to `last_index()`.
+    // The term of entry `i`, from `first_index() - 1` (kept for matching though that entry is
+    // compacted) to `last_index()`.
     fn (s: Self).term(i: u64) u64!StorageError
 
     fn (s: Self).last_index() u64!StorageError
@@ -162,9 +162,9 @@ pub fn (ms: mut MemoryStorage)->apply_snapshot(snap: raftpb::Snapshot) !StorageE
     ])
 }
 
-// Makes the snapshot at index `i` holding `data`, which `snapshot()` then returns;
-// pass `cs` if the configuration changed since the last compaction (null keeps the
-// old one). Panics if `i` is past the last index.
+// Makes the snapshot at index `i` holding `data`, which `snapshot()` then returns; pass `cs` if the
+// configuration changed since the last compaction (null keeps the old one). Panics if `i` is past
+// the last index.
 pub fn (ms: mut MemoryStorage)->create_snapshot(
     i: u64,
     cs: ?raftpb::ConfState,
@@ -188,8 +188,8 @@ pub fn (ms: mut MemoryStorage)->create_snapshot(
     return ms.snap.clone()
 }
 
-// Discards the entries up to `compact_index` (keeping its term), which must not be
-// past what the application has applied. Panics past the last index.
+// Discards the entries up to `compact_index` (keeping its term), which must not be past what the
+// application has applied. Panics past the last index.
 pub fn (ms: mut MemoryStorage)->compact(compact_index: u64) !StorageError {
     let offset: u64 = ms.ents[0].get_index()
     if compact_index <= offset {
@@ -209,8 +209,8 @@ pub fn (ms: mut MemoryStorage)->compact(compact_index: u64) !StorageError {
     ms.ents[0] = own dummy
 }
 
-// Appends `entries`, replacing those held from the first one's index on and skipping
-// those already compacted. Panics if they would leave a gap.
+// Appends `entries`, replacing those held from the first one's index on and skipping those already
+// compacted. Panics if they would leave a gap.
 pub fn (ms: mut MemoryStorage)->append(entries: []raftpb::Entry) !StorageError {
     if entries.len() == 0 {
         return

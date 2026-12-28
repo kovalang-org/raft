@@ -21,9 +21,9 @@ struct Inflight implements std::Equality {
     bytes: u64,
 }
 
-// The appends sent to a follower and not yet acknowledged, each kept as its
-// last entry's index and its size in bytes, limited in number and in bytes.
-// Check `full` before each `add`; `free_le` on each acknowledgement.
+// The appends sent to a follower and not yet acknowledged, each kept as its last entry's index and
+// its size in bytes, limited in number and in bytes. Check `full` before each `add`; `free_le` on
+// each acknowledgement.
 pub struct Inflights implements std::Equality {
     start: usize = 0,
 
@@ -36,14 +36,14 @@ pub struct Inflights implements std::Equality {
     buffer: List<Inflight>,
 }
 
-// At most `size` messages and `max_bytes` bytes (0: no byte limit). The byte
-// limit is soft: the message that reaches or crosses it is still accepted.
+// At most `size` messages and `max_bytes` bytes (0: no byte limit). The byte limit is soft: the
+// message that reaches or crosses it is still accepted.
 pub fn Inflights.new(size: usize, max_bytes: u64) Inflights {
     return Inflights{ size: size, max_bytes: max_bytes, buffer: List<Inflight>.new(), .. }
 }
 
-// Records a message whose last entry is `index`. Panics when `full`; `index`
-// must not be below the previous call's.
+// Records a message whose last entry is `index`. Panics when `full`; `index` must not be below the
+// previous call's.
 pub fn (ins: mut Inflights)->add(index: u64, bytes: u64) {
     if ins.full() {
         panic("cannot add into a Full inflights")

@@ -79,8 +79,8 @@ fn (chg: own Changer).chain(ops: []Op) Changed!ChangeError {
     return Changed{ config: own chg.tracker.config, progress: own chg.tracker.progress }
 }
 
-// Rebuilds the configuration `cs` describes, by changes from the empty
-// configuration the `Changer` must hold.
+// Rebuilds the configuration `cs` describes, by changes from the empty configuration the `Changer`
+// must hold.
 pub fn (chg: own Changer).restore(cs: raftpb::ConfState) Changed!ChangeError {
     let s: Singles = to_conf_change_single(cs)
 

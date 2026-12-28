@@ -136,8 +136,8 @@ pub fn (rd: Ready).describe(f: ?EntryFormatter) String {
 // Turns entry data into readable text for the `describe_*` functions.
 pub type EntryFormatter = fn([]u8) String
 
-// `1->2 MsgApp Term:1 Log:1/5` (IDs in hex), then the other fields that are set;
-// several entries, and responses, on lines of their own.
+// `1->2 MsgApp Term:1 Log:1/5` (IDs in hex), then the other fields that are set; several entries,
+// and responses, on lines of their own.
 pub fn describe_message(m: raftpb::Message, f: ?EntryFormatter) String {
     return describe_message_with_indent("", m, f)
 }
@@ -185,8 +185,8 @@ fn describe_target(id: u64) String {
     }
 }
 
-// `term/index type data`, conf changes decoded; other data through `f`, or `quote`
-// when `f` is null.
+// `term/index type data`, conf changes decoded; other data through `f`, or `quote` when `f` is
+// null.
 pub fn describe_entry(e: raftpb::Entry, f: ?EntryFormatter) String {
     let formatted: String
     match e.get_type() {
@@ -224,8 +224,8 @@ pub fn describe_entry(e: raftpb::Entry, f: ?EntryFormatter) String {
     return "${e.get_term()}/${e.get_index()} ${e.get_type()}"
 }
 
-// `transition:ConfChangeTransitionAuto changes:{type:ConfChangeAddNode node_id:3}`,
-// then `context:` if it is set.
+// `transition:ConfChangeTransitionAuto changes:{type:ConfChangeAddNode node_id:3}`, then `context:`
+// if it is set.
 pub fn describe_conf_change(cc: raftpb::ConfChangeI) String {
     let cv2: raftpb::ConfChangeV2 = cc.as_v2()
     var b = "transition:${cv2.get_transition()}"

@@ -34,8 +34,8 @@ pub struct Directive implements std::Equality {
     pub cmd_args: List<CmdArg>,
 }
 
-// Parses `<command> [arg | arg=val | arg=(val1, val2, ...)]...`. Values in parentheses may
-// hold parentheses; only top-level commas split them.
+// Parses `<command> [arg | arg=val | arg=(val1, val2, ...)]...`. Values in parentheses may hold
+// parentheses; only top-level commas split them.
 pub fn parse_line(text: String) Directive!ParseError {
     let line: String = text.trim()
     var d = Directive{ cmd: "", cmd_args: List<CmdArg>.new() }

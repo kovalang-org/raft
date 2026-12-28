@@ -26,9 +26,8 @@ pub enum ConfChangeI implements std::Equality {
     },
 }
 
-// An entry holding `c` marshalled, `type` saying which format. For null, a
-// `ConfChangeV2` entry with no `data`: an empty change, which the uncommitted-size
-// limit never refuses.
+// An entry holding `c` marshalled, `type` saying which format. For null, a `ConfChangeV2` entry
+// with no `data`: an empty change, which the uncommitted-size limit never refuses.
 pub fn marshal_conf_change(c: ?ConfChangeI) Entry {
     if c == null {
         return Entry{ type: EntryType.ConfChangeV2, .. }
@@ -62,8 +61,8 @@ pub fn (c: ConfChange).as_v2() ConfChangeV2 {
     return ConfChangeV2{ changes: own changes, context: c.context.clone(), .. }
 }
 
-// Null if the change uses no joint consensus (`Auto`, at most one change), else whether
-// Raft leaves the joint configuration by itself.
+// Null if the change uses no joint consensus (`Auto`, at most one change), else whether Raft leaves
+// the joint configuration by itself.
 pub fn (c: ConfChangeV2).enter_joint() ?bool {
     if c.get_transition() != ConfChangeTransition.Auto || c.changes.len() > 1 {
         match c.get_transition() {
@@ -74,8 +73,7 @@ pub fn (c: ConfChangeV2).enter_joint() ?bool {
     return null
 }
 
-// Whether the change leaves a joint configuration: no changes and `Auto`, whatever
-// its `context`.
+// Whether the change leaves a joint configuration: no changes and `Auto`, whatever its `context`.
 pub fn (c: ConfChangeV2).leave_joint() bool {
     return c.get_transition() == ConfChangeTransition.Auto && c.changes.len() == 0
 }
@@ -122,8 +120,8 @@ fn all_digits(s: String) bool {
     return true
 }
 
-// Parses space-separated changes: `v1` makes node 1 a voter, `l1` a learner, `r1`
-// removes it, `u1` updates it.
+// Parses space-separated changes: `v1` makes node 1 a voter, `l1` a learner, `r1` removes it, `u1`
+// updates it.
 pub fn conf_changes_from_string(s: String) List<ConfChangeSingle>!ConfChangesError {
     var ccs = List<ConfChangeSingle>.new()
     let trimmed: String = s.trim()

@@ -53,9 +53,8 @@ fn (env: mut InteractionEnv)->restore_log_level(old: ?raft::LogLevel) {
     }
 }
 
-// Handles Readys, delivers messages and runs the append and apply threads of
-// the nodes at `idxs` (all if empty) until none has work left. Errors from
-// the apply thread are dropped.
+// Handles Readys, delivers messages and runs the append and apply threads of the nodes at `idxs`
+// (all if empty) until none has work left. Errors from the apply thread are dropped.
 pub fn (env: mut InteractionEnv)->stabilize(idxs: []usize) !EnvError {
     var nodes = List<usize>.new()
     if idxs.len() != 0 {

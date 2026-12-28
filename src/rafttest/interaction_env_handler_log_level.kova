@@ -31,8 +31,8 @@ const LVL_NAMES: [6]raft::LogLevel = [
     raft::LogLevel.None,
 ]
 
-// Sets `output.lvl` by name (`DEBUG` to `NONE`, any case). What the nodes
-// logged before is filtered by the old level.
+// Sets `output.lvl` by name (`DEBUG` to `NONE`, any case). What the nodes logged before is filtered
+// by the old level.
 pub fn (env: mut InteractionEnv)->log_level(name: String) !EnvError {
     env->flush_logs()
     for lvl in LVL_NAMES {

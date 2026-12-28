@@ -40,8 +40,8 @@ pub fn EntryType.from_number(n: i32) ?EntryType {
     }
 }
 
-// What a message asks or answers. Local: from the application or a timer to the node
-// itself, with `term` 0.
+// What a message asks or answers. Local: from the application or a timer to the node itself, with
+// `term` 0.
 pub enum MessageType implements std::Equality, std::Hash, std::Format {
     // Local: start an election.
     MsgHup,
@@ -49,11 +49,11 @@ pub enum MessageType implements std::Equality, std::Hash, std::Format {
     MsgBeat,
     // Proposes `entries`; a follower forwards it to the leader.
     MsgProp,
-    // Leader to follower: `entries` to append after the entry at `index` of term
-    // `log_term`, and the leader's `commit`.
+    // Leader to follower: `entries` to append after the entry at `index` of term `log_term`, and
+    // the leader's `commit`.
     MsgApp,
-    // Answers `MsgApp` or `MsgSnap`: the follower's log matches the leader's up to
-    // `index`; with `reject`, it doesn't at `index`, see `reject_hint`.
+    // Answers `MsgApp` or `MsgSnap`: the follower's log matches the leader's up to `index`; with
+    // `reject`, it doesn't at `index`, see `reject_hint`.
     MsgAppResp,
     // A candidate asks for a vote, giving its last entry's `index` and `log_term`.
     MsgVote,
@@ -74,16 +74,15 @@ pub enum MessageType implements std::Equality, std::Hash, std::Format {
     MsgTransferLeader,
     // Leader to the transfer target: start an election at once.
     MsgTimeoutNow,
-    // Asks for an index safe for a linearizable read; `entries[0].data` is the
-    // request's context.
+    // Asks for an index safe for a linearizable read; `entries[0].data` is the request's context.
     MsgReadIndex,
     // Answers `MsgReadIndex` with that `index`.
     MsgReadIndexResp,
     // `MsgVote` in a pre-election, which raises no node's term.
     MsgPreVote,
     MsgPreVoteResp,
-    // To the local storage thread: persist `entries`, the hard state and `snapshot`,
-    // then deliver `responses`.
+    // To the local storage thread: persist `entries`, the hard state and `snapshot`, then deliver
+    // `responses`.
     MsgStorageAppend,
     // From the local storage thread: written up to `index`, of term `log_term`.
     MsgStorageAppendResp,
@@ -188,14 +187,13 @@ pub fn MessageType.from_number(n: i32) ?MessageType {
 
 // Whether and how a conf change uses joint consensus.
 pub enum ConfChangeTransition implements std::Equality, std::Hash, std::Format {
-    // The simple protocol when possible, else `JointImplicit`. What most
-    // applications want.
+    // The simple protocol when possible, else `JointImplicit`. What most applications want.
     Auto,
-    // Joint consensus, left by Raft proposing an empty change once it can: for
-    // applications that keep the joint configuration short and don't store it.
+    // Joint consensus, left by Raft proposing an empty change once it can: for applications that
+    // keep the joint configuration short and don't store it.
     JointImplicit,
-    // Joint consensus, left when the application proposes an empty change, which
-    // can carry its own `context`.
+    // Joint consensus, left when the application proposes an empty change, which can carry its own
+    // `context`.
     JointExplicit,
 }
 
@@ -346,19 +344,19 @@ pub struct Message implements std::Equality {
     pub index: ?u64 = null,
     pub entries: List<Entry>,
     pub commit: ?u64 = null,
-    // On `MsgStorageAppend`, the node voted for in `term`. There `term`, `vote` and
-    // `commit` are all set if the hard state changed, else all null.
+    // On `MsgStorageAppend`, the node voted for in `term`. There `term`, `vote` and `commit` are
+    // all set if the hard state changed, else all null.
     pub vote: ?u64 = null,
-    // Set for `MsgSnap`, or for a `MsgStorageAppend` persisting one; an older peer may
-    // send an empty one with any type.
+    // Set for `MsgSnap`, or for a `MsgStorageAppend` persisting one; an older peer may send an
+    // empty one with any type.
     pub snapshot: ?Snapshot = null,
     pub reject: ?bool = null,
-    // On a rejecting `MsgAppResp`, the follower's guess at the last index its log
-    // shares with the leader's; `log_term` is that entry's term.
+    // On a rejecting `MsgAppResp`, the follower's guess at the last index its log shares with the
+    // leader's; `log_term` is that entry's term.
     pub reject_hint: ?u64 = null,
     pub context: ?List<u8> = null,
-    // On `MsgStorageAppend` and `MsgStorageApply`, the messages to deliver once the
-    // storage thread has done the work.
+    // On `MsgStorageAppend` and `MsgStorageApply`, the messages to deliver once the storage thread
+    // has done the work.
     pub responses: List<Message>,
 }
 
@@ -442,8 +440,7 @@ pub struct ConfState implements std::Equality {
     // The learners of the incoming config.
     pub learners: List<u64>,
     pub voters_outgoing: List<u64>,
-    // Nodes that become learners when the outgoing config is left; until then
-    // voters in it.
+    // Nodes that become learners when the outgoing config is left; until then voters in it.
     pub learners_next: List<u64>,
     // True: the config is joint and Raft leaves it by itself once that is safe.
     pub auto_leave: ?bool = null,
@@ -508,9 +505,9 @@ pub fn (x: ConfChangeSingle).get_node_id() u64 {
     return x.node_id ?? 0
 }
 
-// Membership `changes` made at once. One change with `Auto` uses the simple protocol;
-// no changes with `Auto`, whatever the `context`, leaves joint consensus; anything
-// else enters it. A change takes effect when applied, not when appended.
+// Membership `changes` made at once. One change with `Auto` uses the simple protocol; no changes
+// with `Auto`, whatever the `context`, leaves joint consensus; anything else enters it. A change
+// takes effect when applied, not when appended.
 pub struct ConfChangeV2 implements std::Equality {
     pub transition: ?ConfChangeTransition = null,
     pub changes: List<ConfChangeSingle>,

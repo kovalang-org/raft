@@ -18,13 +18,13 @@ import std
 
 // How the leader sends entries to a follower.
 pub enum StateType implements std::Equality, std::Format {
-    // The follower's last index is unknown: the leader sends one append at a
-    // time, at most one per heartbeat, until a reply locates it.
+    // The follower's last index is unknown: the leader sends one append at a time, at most one per
+    // heartbeat, until a reply locates it.
     Probe,
     // The leader streams appends to the follower, up to its inflight limits.
     Replicate,
-    // The follower needs entries the leader's log no longer has: it is sent a
-    // snapshot, and no appends until that is resolved.
+    // The follower needs entries the leader's log no longer has: it is sent a snapshot, and no
+    // appends until that is resolved.
     Snapshot,
 }
 

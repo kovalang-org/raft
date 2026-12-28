@@ -15,9 +15,9 @@
 // Ported to Kova from etcd-io/raft raft.go; modified.
 
 // Package raft is the Raft consensus algorithm's decision logic, as etcd-io/raft
-// (https://github.com/etcd-io/raft): it takes messages and ticks and returns what to persist,
-// send and apply, with no network or disk of its own. The API is `RawNode`. Upstream's
-// `doc.go` is the guide to it.
+// (https://github.com/etcd-io/raft): it takes messages and ticks and returns what to persist, send
+// and apply, with no network or disk of its own. The API is `RawNode`. Upstream's `doc.go` is the
+// guide to it.
 
 import std
 import std::math
@@ -30,11 +30,11 @@ import raft::tracker
 
 // The ID of no node: no leader, no vote.
 pub const NONE: u64 = 0
-// The target of `MsgStorageAppend` messages when `Config.async_storage_writes` is set:
-// the local thread that persists unstable entries and state.
+// The target of `MsgStorageAppend` messages when `Config.async_storage_writes` is set: the local
+// thread that persists unstable entries and state.
 pub const LOCAL_APPEND_THREAD: u64 = u64.MAX
-// The target of `MsgStorageApply` messages when `Config.async_storage_writes` is set:
-// the local thread that applies committed entries.
+// The target of `MsgStorageApply` messages when `Config.async_storage_writes` is set: the local
+// thread that applies committed entries.
 pub const LOCAL_APPLY_THREAD: u64 = u64.MAX - 1
 
 // A node's role in its group.
@@ -67,8 +67,8 @@ pub fn (st: StateType).format(out: mut String) {
 pub enum ReadOnlyOption implements std::Equality {
     // Confirms leadership with a quorum first; the default.
     Safe,
-    // Relies on the leader's lease instead: unsafe if clocks drift without bound.
-    // Needs `Config.check_quorum`.
+    // Relies on the leader's lease instead: unsafe if clocks drift without bound. Needs
+    // `Config.check_quorum`.
     LeaseBased,
 }
 
@@ -81,8 +81,8 @@ enum CampaignType implements std::Equality {
 const CAMPAIGN_TRANSFER: String = "CampaignTransfer"
 
 pub enum StepError implements std::Error, std::Equality, std::Format {
-    // The proposal was dropped (no leader, a leadership transfer, a size limit, …), so the
-    // proposer can fail fast.
+    // The proposal was dropped (no leader, a leadership transfer, a size limit, …), so the proposer
+    // can fail fast.
     ProposalDropped,
     // The message is a local one (`MsgHup`, `MsgBeat`, …) not from a storage thread.
     StepLocalMsg,
@@ -138,8 +138,8 @@ pub struct Config<S: Storage> {
     // Not `NONE`, `LOCAL_APPEND_THREAD` or `LOCAL_APPLY_THREAD`.
     pub id: u64,
 
-    // Ticks a follower waits for its leader before it campaigns (a random timeout between this
-    // and twice it). Greater than `heartbeat_tick`; 10 times it is a good choice.
+    // Ticks a follower waits for its leader before it campaigns (a random timeout between this and
+    // twice it). Greater than `heartbeat_tick`; 10 times it is a good choice.
     pub election_tick: i64,
     // Ticks between a leader's heartbeats; above 0.
     pub heartbeat_tick: i64,
@@ -149,18 +149,17 @@ pub struct Config<S: Storage> {
     // The last applied index, for a restart: entries up to it aren't handed out to apply again.
     pub applied: u64 = 0,
 
-    // Hands storage work to `LOCAL_APPEND_THREAD` and `LOCAL_APPLY_THREAD` as
-    // `MsgStorageAppend` and `MsgStorageApply` messages in `Ready.messages`, which take the
-    // role of `Ready`'s `entries`, `hard_state`, `snapshot` and `committed_entries`, so storage
-    // work can be pipelined. Each thread handles its messages in order and, after each write,
-    // delivers the responses the message carries; an append's write must be durable first,
-    // an apply's need not.
+    // Hands storage work to `LOCAL_APPEND_THREAD` and `LOCAL_APPLY_THREAD` as `MsgStorageAppend`
+    // and `MsgStorageApply` messages in `Ready.messages`, which take the role of `Ready`'s
+    // `entries`, `hard_state`, `snapshot` and `committed_entries`, so storage work can be
+    // pipelined. Each thread handles its messages in order and, after each write, delivers the
+    // responses the message carries; an append's write must be durable first, an apply's need not.
     pub async_storage_writes: bool = false,
 
     // Byte limit of an append message's entries: `u64.MAX` for none, 0 for one entry each.
     pub max_size_per_msg: u64 = 0,
-    // Byte limit of committed entries being applied at once, across Readys and
-    // unacknowledged `MsgStorageApply` messages; 0: `max_size_per_msg`.
+    // Byte limit of committed entries being applied at once, across Readys and unacknowledged
+    // `MsgStorageApply` messages; 0: `max_size_per_msg`.
     pub max_committed_size_per_ready: u64 = 0,
     // Byte limit of a leader's uncommitted entries, above which proposals fail with
     // `StepError.ProposalDropped`; 0 for none.
@@ -173,8 +172,8 @@ pub struct Config<S: Storage> {
     // A leader steps down when a quorum hasn't been active for an election timeout.
     pub check_quorum: bool = false,
 
-    // A node campaigns only once a pre-vote shows it would win (Raft thesis 9.6), so one
-    // rejoining after a partition doesn't disrupt the group.
+    // A node campaigns only once a pre-vote shows it would win (Raft thesis 9.6), so one rejoining
+    // after a partition doesn't disrupt the group.
     pub pre_vote: bool = false,
 
     pub read_only_option: ReadOnlyOption = ReadOnlyOption.Safe,
@@ -185,10 +184,10 @@ pub struct Config<S: Storage> {
     // Followers drop proposals instead of forwarding them to the leader.
     pub disable_proposal_forwarding: bool = false,
 
-    // Skips checking a proposed configuration change against the active configuration.
-    // The check is best effort (the active configuration may not be the latest), but without
-    // it an invalid change panics when applied: only for applications that validate and
-    // serialize changes themselves.
+    // Skips checking a proposed configuration change against the active configuration. The check is
+    // best effort (the active configuration may not be the latest), but without it an invalid
+    // change panics when applied: only for applications that validate and serialize changes
+    // themselves.
     pub disable_conf_change_validation: bool = false,
 
     // A leader steps down when removed from the group or demoted to a learner.

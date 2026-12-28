@@ -16,8 +16,8 @@ fn bytes_size(len: usize) u64 {
     return varint_size(u64(len)) + u64(len)
 }
 
-// Bytes in protobuf's wire format, which size limits count: a set field counts even
-// at its zero value, a null one not at all.
+// Bytes in protobuf's wire format, which size limits count: a set field counts even at its zero
+// value, a null one not at all.
 pub fn (e: Entry).size() u64 {
     var n: u64 = 0
     if e.type != null {
@@ -116,8 +116,8 @@ pub enum UnmarshalError implements std::Error, std::Equality, std::Format {
     Truncated,
     // A varint longer than ten bytes, or past 64 bits.
     VarintOverflow,
-    // A field number of 0 or too large, wire type 6 or 7, or an end-group tag not
-    // matching the open group.
+    // A field number of 0 or too large, wire type 6 or 7, or an end-group tag not matching the open
+    // group.
     BadTag,
 }
 
@@ -207,9 +207,8 @@ fn read_field(data: []u8, pos: mut usize) Field!UnmarshalError {
     return f
 }
 
-// Decodes protobuf's wire format. A field repeated keeps its last value; a field of
-// an unexpected wire type, an unknown field and an enum number raft.proto doesn't
-// name are skipped.
+// Decodes protobuf's wire format. A field repeated keeps its last value; a field of an unexpected
+// wire type, an unknown field and an enum number raft.proto doesn't name are skipped.
 pub fn ConfChange.unmarshal(data: []u8) ConfChange!UnmarshalError {
     var cc = ConfChange{ .. }
     var pos: usize = 0
@@ -256,8 +255,8 @@ pub fn ConfChangeSingle.unmarshal(data: []u8) ConfChangeSingle!UnmarshalError {
     return cc
 }
 
-// Decodes as `ConfChange.unmarshal` does; empty data is an empty change, which
-// leaves a joint configuration.
+// Decodes as `ConfChange.unmarshal` does; empty data is an empty change, which leaves a joint
+// configuration.
 pub fn ConfChangeV2.unmarshal(data: []u8) ConfChangeV2!UnmarshalError {
     var cc: ConfChangeV2 = ConfChangeV2.new()
     var pos: usize = 0

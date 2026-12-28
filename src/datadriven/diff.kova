@@ -12,8 +12,8 @@ struct Edit {
     b: usize,
 }
 
-// The lines of `b` against those of `a`, in `diff -u` format without the file names: hunks
-// of changes with up to `context` unchanged lines around them; "" when they are equal.
+// The lines of `b` against those of `a`, in `diff -u` format without the file names: hunks of
+// changes with up to `context` unchanged lines around them; "" when they are equal.
 pub fn unified_diff(a: []String, b: []String, context: usize) String {
     let edits: List<Edit> = edit_script(a, b)
     var out = ""

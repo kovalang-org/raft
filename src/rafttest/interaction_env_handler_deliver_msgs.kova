@@ -79,10 +79,9 @@ pub struct Recipient {
     pub drop: bool,
 }
 
-// Takes the messages to each of `rs` out of `messages`, only those of type
-// `typ` unless it is `null`, prints them and delivers or drops them; returns
-// how many. Messages local to a node (self-addressed, or to or from its
-// storage) are never dropped: they stay in `messages`.
+// Takes the messages to each of `rs` out of `messages`, only those of type `typ` unless it is
+// `null`, prints them and delivers or drops them; returns how many. Messages local to a node
+// (self-addressed, or to or from its storage) are never dropped: they stay in `messages`.
 pub fn (env: mut InteractionEnv)->deliver_msgs(typ: ?raftpb::MessageType, rs: []Recipient) usize {
     var n: usize = 0
     for r in rs {

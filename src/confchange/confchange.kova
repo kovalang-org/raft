@@ -14,17 +14,15 @@
 //
 // Ported to Kova from etcd-io/raft confchange/confchange.go; modified.
 
-// Changes a tracker's configuration, simply or through a joint configuration,
-// refusing invalid changes before they take effect; and rebuilds one from a
-// `raftpb::ConfState`.
+// Changes a tracker's configuration, simply or through a joint configuration, refusing invalid
+// changes before they take effect; and rebuilds one from a `raftpb::ConfState`.
 
 import raft::raftpb
 import raft::tracker
 import std
 import std::math
 
-// Validates changes to a tracker's configuration and returns the result for
-// the caller to install.
+// Validates changes to a tracker's configuration and returns the result for the caller to install.
 pub struct Changer {
     pub tracker: tracker::ProgressTracker,
     // The log's last index: a new peer's progress starts there.
@@ -37,8 +35,8 @@ pub struct Changed implements std::Equality {
     pub progress: tracker::ProgressMap,
 }
 
-// Why a change was refused: a change the configuration doesn't allow, or a
-// configuration, given or resulting, that breaks an invariant.
+// Why a change was refused: a change the configuration doesn't allow, or a configuration, given or
+// resulting, that breaks an invariant.
 pub enum ChangeError implements std::Error, std::Equality, std::Format {
     AlreadyJoint,
     // `enter_joint` on a configuration without voters.
@@ -108,9 +106,8 @@ pub fn (e: ChangeError).format(out: mut String) {
     }
 }
 
-// Enters a joint configuration: the voters are copied to the outgoing half,
-// then `ccs` applied to the incoming one (`C_{new,old}` of the Raft thesis,
-// section 4.3).
+// Enters a joint configuration: the voters are copied to the outgoing half, then `ccs` applied to
+// the incoming one (`C_{new,old}` of the Raft thesis, section 4.3).
 pub fn (c: Changer).enter_joint(
     auto_leave: bool,
     ccs: []raftpb::ConfChangeSingle,
@@ -129,9 +126,9 @@ pub fn (c: Changer).enter_joint(
     return try (own r).check_and_return()
 }
 
-// Leaves the joint configuration (`C_new` of the Raft thesis, section 4.3):
-// the outgoing half is dropped, `learners_next` become learners, and peers
-// left neither voter nor learner lose their progress.
+// Leaves the joint configuration (`C_new` of the Raft thesis, section 4.3): the outgoing half is
+// dropped, `learners_next` become learners, and peers left neither voter nor learner lose their
+// progress.
 pub fn (c: Changer).leave_joint() Changed!ChangeError {
     var r: Changed = try c.check_and_copy()
     if !joint(r.config) {
@@ -157,8 +154,8 @@ pub fn (c: Changer).leave_joint() Changed!ChangeError {
     return try (own r).check_and_return()
 }
 
-// Applies `ccs` to a configuration that isn't joint; refused if together they
-// change more than one voter.
+// Applies `ccs` to a configuration that isn't joint; refused if together they change more than one
+// voter.
 pub fn (c: Changer).simple(ccs: []raftpb::ConfChangeSingle) Changed!ChangeError {
     var r: Changed = try c.check_and_copy()
     if joint(r.config) {

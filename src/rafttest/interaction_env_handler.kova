@@ -17,8 +17,7 @@
 import raft::datadriven
 import std
 
-// A failure of an `InteractionEnv` method, which `handle` writes into the
-// directive's output.
+// A failure of an `InteractionEnv` method, which `handle` writes into the directive's output.
 pub struct EnvError implements std::Error, std::Format {
     pub text: String,
 }
@@ -27,8 +26,8 @@ pub fn (e: EnvError).format(out: mut String) {
     out->append(e.text)
 }
 
-// Runs directive `d` and returns its output, `ok` if none. An error ends the
-// output; at log level `None` it is the whole output. Malformed arguments panic.
+// Runs directive `d` and returns its output, `ok` if none. An error ends the output; at log level
+// `None` it is the whole output. Malformed arguments panic.
 pub fn (env: mut InteractionEnv)->handle(d: datadriven::TestData) String {
     env.output.builder->clear()
     let r: !EnvError = env->dispatch(d)

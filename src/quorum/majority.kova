@@ -48,8 +48,8 @@ struct Tup {
     bar: usize,
 }
 
-// A table of the voters' acked indexes, one line per voter in ID order, with a
-// bar ranking each index; `?` for a voter with none.
+// A table of the voters' acked indexes, one line per voter in ID order, with a bar ranking each
+// index; `?` for a voter with none.
 pub fn (c: MajorityConfig).describe(l: AckedIndexer) String {
     if c.ids.len() == 0 {
         return "<empty majority quorum>"
@@ -138,9 +138,8 @@ fn (c: MajorityConfig).committed_index_in(l: AckedIndexer, srt: mut []u64) Index
     return srt[pos]
 }
 
-// The outcome of `votes`, each voter's vote (true: yes); a voter missing from it
-// hasn't voted yet. Won for no voters, so that an empty half doesn't hold a joint
-// configuration back.
+// The outcome of `votes`, each voter's vote (true: yes); a voter missing from it hasn't voted yet.
+// Won for no voters, so that an empty half doesn't hold a joint configuration back.
 pub fn (c: MajorityConfig).vote_result(votes: Map<u64, bool>) VoteResult {
     if c.ids.len() == 0 {
         return VoteResult.Won

@@ -19,8 +19,8 @@ import raft::datadriven
 import raft::raftpb
 import std::mem
 
-// A member of the raft group an `InteractionEnv` runs. `id`, `election_tick`,
-// `heartbeat_tick` and `async_storage_writes` are copies of its config's.
+// A member of the raft group an `InteractionEnv` runs. `id`, `election_tick`, `heartbeat_tick` and
+// `async_storage_writes` are copies of its config's.
 pub struct Node {
     // Owns the node's storage and config.
     pub raw_node: raft::RawNode<SnapOverrideStorage>,
@@ -37,8 +37,8 @@ pub struct Node {
     pub apply_work: List<raftpb::Message>,
 }
 
-// Runs a raft group through scenario directives (`handle`) or the methods
-// they call, which take a node by its index in `nodes`.
+// Runs a raft group through scenario directives (`handle`) or the methods they call, which take a
+// node by its index in `nodes`.
 pub struct InteractionEnv implements datadriven::Handler {
     // `nodes[i]` has ID `i + 1`.
     pub nodes: List<Node>,

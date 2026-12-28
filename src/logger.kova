@@ -23,8 +23,8 @@ pub enum LogLevel implements std::Equality, std::Format {
     Info,
     Warn,
     Error,
-    // Raft panics rather than log at this level; as a `Logger`'s level, it drops all of
-    // raft's lines.
+    // Raft panics rather than log at this level; as a `Logger`'s level, it drops all of raft's
+    // lines.
     Fatal,
     // Only a `Logger`'s level: it keeps nothing.
     None,
@@ -64,8 +64,8 @@ pub fn (l: LogLine).format(out: mut String) {
     out->append("${l.level}: ${l.text}")
 }
 
-// Collects the lines raft logs. Raft holds no `io`, so the application takes the lines
-// (`take`) and prints them itself, as often as it likes.
+// Collects the lines raft logs. Raft holds no `io`, so the application takes the lines (`take`) and
+// prints them itself, as often as it likes.
 pub struct Logger {
     // Lines below this level are dropped.
     pub level: LogLevel = LogLevel.Info,

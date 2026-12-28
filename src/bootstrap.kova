@@ -34,12 +34,12 @@ pub fn (e: BootstrapError).format(out: mut String) {
     }
 }
 
-// Starts a new group with `peers` as its voters: logs one AddNode entry per peer at
-// term 1, commits them and puts them into effect; the next `ready()` asks the
-// application to persist and apply them. Refused unless the storage is empty.
+// Starts a new group with `peers` as its voters: logs one AddNode entry per peer at term 1, commits
+// them and puts them into effect; the next `ready()` asks the application to persist and apply
+// them. Refused unless the storage is empty.
 //
-// Prefer, instead, a storage set up with a first index above 1 and the wanted
-// `ConfState` as its `initial_state()`.
+// Prefer, instead, a storage set up with a first index above 1 and the wanted `ConfState` as its
+// `initial_state()`.
 pub fn (rn: mut RawNode<S>)->bootstrap(peers: []Peer) !BootstrapError {
     if peers.len() == 0 {
         return BootstrapError.NoPeers

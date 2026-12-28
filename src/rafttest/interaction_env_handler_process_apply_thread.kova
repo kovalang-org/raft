@@ -36,9 +36,8 @@ fn (env: mut InteractionEnv)->handle_process_apply_thread(d: datadriven::TestDat
     }
 }
 
-// Applies the entries of the first of `apply_work` of the node at `idx`, each
-// pushing a snapshot onto its storage's `history`, and prints the message and
-// its responses, which join `messages`.
+// Applies the entries of the first of `apply_work` of the node at `idx`, each pushing a snapshot
+// onto its storage's `history`, and prints the message and its responses, which join `messages`.
 pub fn (env: mut InteractionEnv)->process_apply_thread(idx: usize) !EnvError {
     if env.nodes[idx].apply_work.len() == 0 {
         env->write_string("no apply work to perform")

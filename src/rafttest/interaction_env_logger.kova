@@ -16,8 +16,8 @@
 
 import raft
 
-// The output of an `InteractionEnv`: what its methods write and the lines its
-// nodes log at `lvl` or above.
+// The output of an `InteractionEnv`: what its methods write and the lines its nodes log at `lvl` or
+// above.
 pub struct RedirectLogger {
     pub builder: String,
     // Log lines below it are dropped; at `None`, so is everything written.

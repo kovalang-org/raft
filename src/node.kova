@@ -30,12 +30,11 @@ pub struct SoftState implements std::Equality {
     pub raft_state: StateType,
 }
 
-// The work a `RawNode` hands the application: persist `hard_state`, `entries` and
-// `snapshot`; then send `messages` and apply `committed_entries`; then call
-// `RawNode->advance`.
+// The work a `RawNode` hands the application: persist `hard_state`, `entries` and `snapshot`; then
+// send `messages` and apply `committed_entries`; then call `RawNode->advance`.
 //
-// With async storage writes, call no `advance`: the MsgStorageAppend and MsgStorageApply
-// messages in `messages` carry the same work to the local append and apply threads.
+// With async storage writes, call no `advance`: the MsgStorageAppend and MsgStorageApply messages
+// in `messages` carry the same work to the local append and apply threads.
 pub struct Ready implements std::Equality {
     // Null if unchanged since the last Ready.
     pub soft_state: ?SoftState = null,

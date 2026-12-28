@@ -63,9 +63,8 @@ fn (env: mut InteractionEnv)->handle_add_nodes(d: datadriven::TestData) !EnvErro
 // A node's storage: `storage`, but `snapshot()` is the last of `history`.
 pub struct SnapOverrideStorage implements raft::Storage {
     pub storage: raft::MemoryStorage,
-    // The node's snapshots, oldest first: the one it started from, then one per
-    // applied entry, its data the previous one's plus the entry's (a conf
-    // change's context).
+    // The node's snapshots, oldest first: the one it started from, then one per applied entry, its
+    // data the previous one's plus the entry's (a conf change's context).
     pub history: List<raftpb::Snapshot>,
 }
 
@@ -121,9 +120,9 @@ pub fn (s: mut SnapOverrideStorage)->append(ents: []raftpb::Entry) !raft::Storag
     try s.storage->append(ents)
 }
 
-// Adds `n` nodes with the next IDs, each with a copy of `cfg` (its `id`,
-// `storage` and `logger` replaced) and starting from `snap`, which may be
-// empty; a nonempty `snap` needs an index above 1, and its term becomes 1.
+// Adds `n` nodes with the next IDs, each with a copy of `cfg` (its `id`, `storage` and `logger`
+// replaced) and starting from `snap`, which may be empty; a nonempty `snap` needs an index above 1,
+// and its term becomes 1.
 pub fn (env: mut InteractionEnv)->add_nodes(
     n: i64,
     cfg: raft::Config<SnapOverrideStorage>,

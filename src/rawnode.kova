@@ -19,8 +19,8 @@ import std::mem
 import raft::raftpb
 import raft::tracker
 
-// A raft node driven by the application, which ticks it, feeds it messages and
-// proposals, and handles each `Ready` it hands back.
+// A raft node driven by the application, which ticks it, feeds it messages and proposals, and
+// handles each `Ready` it hands back.
 pub struct RawNode<S: Storage> {
     raft: Raft<S>,
     async_storage_writes: bool,
@@ -45,8 +45,8 @@ pub fn RawNode<S>.new(config: own Config<S>) RawNode<S> {
     }
 }
 
-// The storage the node owns: the application appends entries, applies snapshots and
-// compacts through it.
+// The storage the node owns: the application appends entries, applies snapshots and compacts
+// through it.
 pub fn (rn: mut RawNode<S>)->storage() mut S in rn {
     return rn.raft.raft_log.storage
 }
@@ -61,8 +61,8 @@ pub fn (rn: mut RawNode<S>)->tick() {
     rn.raft->tick()
 }
 
-// Advances the clock by one tick but starts no election or heartbeat, for a group
-// known to be idle. Deprecated: it subverts raft; use `tick`.
+// Advances the clock by one tick but starts no election or heartbeat, for a group known to be
+// idle. Deprecated: it subverts raft; use `tick`.
 pub fn (rn: mut RawNode<S>)->tick_quiesced() {
     rn.raft.election_elapsed += 1
 }
@@ -71,9 +71,9 @@ pub fn (rn: mut RawNode<S>)->campaign() !StepError {
     try rn.raft->step(local_message(raftpb::MessageType.MsgHup))
 }
 
-// Proposes `data` for the log (null: an entry without data). Fails with
-// `StepError.ProposalDropped` when the node can't take it now: no leader known, a
-// leadership transfer under way, too much uncommitted, and so on.
+// Proposes `data` for the log (null: an entry without data). Fails with `StepError.ProposalDropped`
+// when the node can't take it now: no leader known, a leadership transfer under way, too much
+// uncommitted, and so on.
 pub fn (rn: mut RawNode<S>)->propose(data: ?[]u8) !StepError {
     var m: raftpb::Message = local_message(raftpb::MessageType.MsgProp)
     m.from = rn.raft.id
@@ -86,16 +86,15 @@ pub fn (rn: mut RawNode<S>)->propose_conf_change(cc: ?raftpb::ConfChangeI) !Step
     try rn.raft->step(conf_change_to_msg(cc))
 }
 
-// Puts a committed configuration change into effect and returns the new
-// configuration. Call it for each conf change entry applied, unless the application
-// rejects the change.
+// Puts a committed configuration change into effect and returns the new configuration. Call it for
+// each conf change entry applied, unless the application rejects the change.
 pub fn (rn: mut RawNode<S>)->apply_conf_change(cc: raftpb::ConfChangeI) raftpb::ConfState {
     return rn.raft->apply_conf_change(cc.as_v2())
 }
 
-// Feeds the node a message from a peer or, with async storage writes, from a local
-// thread. Refuses a local message type not from a local thread (`StepLocalMsg`) and
-// a response from an unknown peer (`StepPeerNotFound`).
+// Feeds the node a message from a peer or, with async storage writes, from a local thread. Refuses
+// a local message type not from a local thread (`StepLocalMsg`) and a response from an unknown peer
+// (`StepPeerNotFound`).
 pub fn (rn: mut RawNode<S>)->step(m: raftpb::Message) !StepError {
     if is_local_msg(m.get_type()) && !is_local_msg_target(m.get_from()) {
         return StepError.StepLocalMsg
@@ -110,9 +109,8 @@ pub fn (rn: mut RawNode<S>)->step(m: raftpb::Message) !StepError {
     try rn.raft->step(m)
 }
 
-// Hands over the pending work, which the node then counts as handled. Handle it as
-// `Ready` says; without async storage writes, call `advance()` before the next
-// `ready()`.
+// Hands over the pending work, which the node then counts as handled. Handle it as `Ready` says;
+// without async storage writes, call `advance()` before the next `ready()`.
 pub fn (rn: mut RawNode<S>)->ready() Ready {
     let rd: Ready = rn.ready_without_accept()
     rn->accept_ready(rd)
@@ -165,8 +163,8 @@ fn (rn: RawNode<S>).ready_without_accept() Ready {
     return rd
 }
 
-// Whether persisting `st` and `entsnum` new entries needs a durable write: new
-// entries, or a term or vote changed since `prevst`.
+// Whether persisting `st` and `entsnum` new entries needs a durable write: new entries, or a term
+// or vote changed since `prevst`.
 pub fn must_sync(st: raftpb::HardState, prevst: raftpb::HardState, entsnum: usize) bool {
     return entsnum != 0 || st.get_vote() != prevst.get_vote() || st.get_term() != prevst.get_term()
 }
@@ -332,8 +330,8 @@ pub fn (rn: RawNode<S>).has_ready() bool {
     return false
 }
 
-// Tells the node the last Ready is handled. Panics with async storage writes, where
-// the local threads' responses take its place.
+// Tells the node the last Ready is handled. Panics with async storage writes, where the local
+// threads' responses take its place.
 pub fn (rn: mut RawNode<S>)->advance() {
     if rn.async_storage_writes {
         panic("Advance must not be called when using AsyncStorageWrites")
@@ -347,8 +345,7 @@ pub fn (rn: mut RawNode<S>)->advance() {
     }
 }
 
-// Copies every peer's progress when the node leads; `basic_status` and
-// `with_progress` copy less.
+// Copies every peer's progress when the node leads; `basic_status` and `with_progress` copy less.
 pub fn (rn: RawNode<S>).status() Status {
     return rn.raft.get_status()
 }
@@ -370,8 +367,7 @@ pub struct ProgressVisit {
     pub progress: tracker::Progress,
 }
 
-// Each replica's progress, this node's included, in ID order: up to date only on
-// the leader.
+// Each replica's progress, this node's included, in ID order: up to date only on the leader.
 pub iterator (rn: RawNode<S>).with_progress() ProgressVisit {
     for id in rn.raft.trk.visit() {
         let pr: tracker::Progress = rn.raft.trk.progress.at(id)
@@ -385,8 +381,8 @@ pub iterator (rn: RawNode<S>).with_progress() ProgressVisit {
     }
 }
 
-// Tells the node its last message to `id` didn't arrive; a leader then probes `id`
-// before sending more.
+// Tells the node its last message to `id` didn't arrive; a leader then probes `id` before sending
+// more.
 pub fn (rn: mut RawNode<S>)->report_unreachable(id: u64) {
     var m: raftpb::Message = local_message(raftpb::MessageType.MsgUnreachable)
     m.from = id
@@ -403,31 +399,30 @@ pub fn (rn: mut RawNode<S>)->report_snapshot(id: u64, status: SnapshotStatus) {
     if rn.raft->step(m).error != null {}
 }
 
-// Asks the leader to hand leadership to `transferee`; a follower forwards the
-// request to its leader.
+// Asks the leader to hand leadership to `transferee`; a follower forwards the request to its
+// leader.
 pub fn (rn: mut RawNode<S>)->transfer_leader(transferee: u64) {
     var m: raftpb::Message = local_message(raftpb::MessageType.MsgTransferLeader)
     m.from = transferee
     if rn.raft->step(m).error != null {}
 }
 
-// Makes a follower forget its leader without campaigning, so that with PreVote and
-// CheckQuorum it grants pre-votes again at once. Does nothing on a leader, without a
-// leader, or with lease-based reads.
+// Makes a follower forget its leader without campaigning, so that with PreVote and CheckQuorum it
+// grants pre-votes again at once. Does nothing on a leader, without a leader, or with lease-based
+// reads.
 pub fn (rn: mut RawNode<S>)->forget_leader() !StepError {
     try rn.raft->step(local_message(raftpb::MessageType.MsgForgetLeader))
 }
 
-// Asks for a linearizable read: a later Ready answers with a `ReadState` carrying
-// `rctx`.
+// Asks for a linearizable read: a later Ready answers with a `ReadState` carrying `rctx`.
 pub fn (rn: mut RawNode<S>)->read_index(rctx: ?[]u8) {
     var m: raftpb::Message = local_message(raftpb::MessageType.MsgReadIndex)
     m.entries->push(proposal_entry(rctx))
     if rn.raft->step(m).error != null {}
 }
 
-// Sets the election timeout, in ticks, that the node otherwise draws at random; for
-// tests that need a fixed one.
+// Sets the election timeout, in ticks, that the node otherwise draws at random; for tests that need
+// a fixed one.
 pub fn (rn: mut RawNode<S>)->set_randomized_election_timeout(v: i64) {
     rn.raft.randomized_election_timeout = v
 }

@@ -17,31 +17,29 @@
 import std
 import std::math
 
-// The leader's view of one follower: how far its log is known to match, what
-// to send next, and how.
+// The leader's view of one follower: how far its log is known to match, what to send next, and how.
 pub struct Progress implements std::Equality, std::Format {
     // The index up to which the follower's log is known to match the leader's.
     pub matched: u64 = 0,
-    // The index of the next entry to send; those from `matched + 1` to
-    // `next - 1` are in flight. Always above `matched`.
+    // The index of the next entry to send; those from `matched + 1` to `next - 1` are in flight.
+    // Always above `matched`.
     pub next: u64 = 0,
 
-    // The highest commit index sent to the follower; set it through
-    // `sent_commit`. Public only so that other modules can write a literal.
+    // The highest commit index sent to the follower; set it through `sent_commit`. Public only so
+    // that other modules can write a literal.
     pub sent_commit_index: u64 = 0,
 
     pub state: StateType = StateType.Probe,
 
-    // In `StateType.Snapshot`, the index of the snapshot sent;
-    // `become_probe` resumes after it.
+    // In `StateType.Snapshot`, the index of the snapshot sent; `become_probe` resumes after it.
     pub pending_snapshot: u64 = 0,
 
-    // Set when a message arrives from the follower; raft clears it after an
-    // election timeout. Always true for the leader itself.
+    // Set when a message arrives from the follower; raft clears it after an election timeout.
+    // Always true for the leader itself.
     pub recent_active: bool = false,
 
-    // Set after a probe, or when `inflights` fills: appends wait until a reply
-    // or a heartbeat response clears it. See `is_paused`.
+    // Set after a probe, or when `inflights` fills: appends wait until a reply or a heartbeat
+    // response clears it. See `is_paused`.
     pub msg_app_flow_paused: bool = false,
 
     // The appends in flight; when full, no more are sent.
@@ -50,8 +48,7 @@ pub struct Progress implements std::Equality, std::Format {
     pub is_learner: bool = false,
 }
 
-// Moves to `state`, clearing `msg_app_flow_paused`, `pending_snapshot` and
-// `inflights`.
+// Moves to `state`, clearing `msg_app_flow_paused`, `pending_snapshot` and `inflights`.
 pub fn (pr: mut Progress)->reset_state(state: StateType) {
     pr.msg_app_flow_paused = false
     pr.pending_snapshot = 0
@@ -59,8 +56,8 @@ pub fn (pr: mut Progress)->reset_state(state: StateType) {
     pr.inflights->reset()
 }
 
-// Moves to `StateType.Probe`: `next` restarts after `matched`, or after
-// `pending_snapshot` if that is higher and the state was `StateType.Snapshot`.
+// Moves to `StateType.Probe`: `next` restarts after `matched`, or after `pending_snapshot` if that
+// is higher and the state was `StateType.Snapshot`.
 pub fn (pr: mut Progress)->become_probe() {
     if pr.state == StateType.Snapshot {
         let pending_snapshot: u64 = pr.pending_snapshot
@@ -87,8 +84,8 @@ pub fn (pr: mut Progress)->become_snapshot(snapshoti: u64) {
     pr.sent_commit_index = snapshoti
 }
 
-// Records an append of `entries` entries, `bytes` in all, from `next` on.
-// Panics in `StateType.Snapshot`.
+// Records an append of `entries` entries, `bytes` in all, from `next` on. Panics in
+// `StateType.Snapshot`.
 pub fn (pr: mut Progress)->sent_entries(entries: usize, bytes: u64) {
     match pr.state {
         StateType.Replicate => {
@@ -116,8 +113,7 @@ pub fn (pr: mut Progress)->sent_commit(commit: u64) {
     pr.sent_commit_index = commit
 }
 
-// Records the follower's acknowledgement up to index `n`; false, changing
-// nothing, if it is stale.
+// Records the follower's acknowledgement up to index `n`; false, changing nothing, if it is stale.
 pub fn (pr: mut Progress)->maybe_update(n: u64) bool {
     if n <= pr.matched {
         return false
@@ -128,9 +124,9 @@ pub fn (pr: mut Progress)->maybe_update(n: u64) bool {
     return true
 }
 
-// Handles the follower's rejection of the append at index `rejected`, its log
-// matching up to `match_hint` at most. False, changing nothing, if the
-// rejection is stale; else `next` goes back and sending resumes.
+// Handles the follower's rejection of the append at index `rejected`, its log matching up to
+// `match_hint` at most. False, changing nothing, if the rejection is stale; else `next` goes back
+// and sending resumes.
 pub fn (pr: mut Progress)->maybe_decr_to(rejected: u64, match_hint: u64) bool {
     if pr.state == StateType.Replicate {
         if rejected <= pr.matched {
@@ -151,8 +147,8 @@ pub fn (pr: mut Progress)->maybe_decr_to(rejected: u64, match_hint: u64) bool {
     return true
 }
 
-// Whether appends to the follower are held back: always in
-// `StateType.Snapshot`, else while `msg_app_flow_paused`.
+// Whether appends to the follower are held back: always in `StateType.Snapshot`, else while
+// `msg_app_flow_paused`.
 pub fn (pr: Progress).is_paused() bool {
     match pr.state {
         StateType.Probe => return pr.msg_app_flow_paused
@@ -161,8 +157,8 @@ pub fn (pr: Progress).is_paused() bool {
     }
 }
 
-// Prints the state, `match=` and `next=`, then whichever apply of `learner`,
-// `paused`, `pendingSnap=`, `inactive` and `inflight=` (with `[full]`).
+// Prints the state, `match=` and `next=`, then whichever apply of `learner`, `paused`,
+// `pendingSnap=`, `inactive` and `inflight=` (with `[full]`).
 pub fn (pr: Progress).format(out: mut String) {
     out->append("${pr.state} match=${pr.matched} next=${pr.next}")
     if pr.is_learner {

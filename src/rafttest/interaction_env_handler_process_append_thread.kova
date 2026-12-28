@@ -36,8 +36,8 @@ fn (env: mut InteractionEnv)->handle_process_append_thread(d: datadriven::TestDa
     }
 }
 
-// Writes the first of `append_work` of the node at `idx` to its storage and
-// prints it and its responses, which join `messages`.
+// Writes the first of `append_work` of the node at `idx` to its storage and prints it and its
+// responses, which join `messages`.
 pub fn (env: mut InteractionEnv)->process_append_thread(idx: usize) !EnvError {
     if env.nodes[idx].append_work.len() == 0 {
         env->write_string("no append work to perform")
