@@ -13,7 +13,7 @@ go_lines() { # dir, tests(0|1)
     { total=0; while read -r f; do
         n=$(awk '/^package /{p=1} p && NF' "$up/$f" | wc -l | tr -d ' '); total=$((total + n)); done; echo "$total"; }
 }
-kova_body='FNR == 1 { p = !/^\/\/ Copyright / } /^\/\/ Ported to Kova from / { p = 1; next } p && NF'
+kova_body='FNR == 1 { p = !/^\/\/ Copyright / } /^\/\/ (.*; )?modified\.$/ { p = 1; next } p && NF'
 kova_lines() { # dir, tests(0|1)
   if [ "$2" = 1 ]; then
     find "$1" -maxdepth 1 -name '*.test.kova' -exec awk "$kova_body" {} +

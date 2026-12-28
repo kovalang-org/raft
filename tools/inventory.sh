@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check that upstream is ported whole or listed in PORTING.md (needs tools/fetch-upstream.sh):
-# - each non-test `.go` file is named by a Kova file's `Ported to Kova from etcd-io/raft …` line, or in PORTING.md;
+# - each non-test `.go` file is named by a Kova file's `Ported to Kova from etcd-io/raft …` comment, or in PORTING.md;
 # - each `func Test*`, `Benchmark*`, `Example*` has a Kova test of the same name (or a subtest `Name/…`,
 #   `Name: …`) in the module of its Go package, or is listed in PORTING.md.
 # "In PORTING.md": the name in backticks; for a function, also its file in backticks not followed by `'s`
@@ -16,7 +16,9 @@ report() { # listed-in-PORTING.md(0|1), what
 }
 in_porting() { grep -qF "\`$1\`" PORTING.md; }
 
-headers=$(grep -rhoE '^// Ported to Kova from etcd-io/raft .*; modified\.$' src | grep -oE '[A-Za-z0-9_./]+\.go' | sort -u)
+# Read each attribution as one comment, regardless of where Kova wraps it.
+headers=$(find src -name '*.kova' -exec awk -v RS='' 'FNR == 1 { gsub(/\n\/\/ /, " "); print }' {} + |
+  grep -E 'Ported to Kova from etcd-io/raft .*; modified\.$' | grep -oE '[A-Za-z0-9_./]+\.go' | sort -u)
 while read -r path; do
   if grep -qxF "$path" <<<"$headers"; then
     ported=$((ported + 1))
