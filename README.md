@@ -19,10 +19,10 @@ The agents had never seen Kova before. They were told to learn it only from `kov
 
 ## Quick Start
 
-You'll need [Kova](https://github.com/kovalang-org/kova) 0.3.2, on Linux (`x86-64`, `arm64`) or macOS (Apple silicon). Install it with:
+You'll need [Kova](https://github.com/kovalang-org/kova) 0.3.3, on Linux (`x86-64`, `arm64`) or macOS (Apple silicon). Install it with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kovalang-org/kova/v0.3.2/install.sh | KOVA_VERSION=0.3.2 sh
+curl -fsSL https://raw.githubusercontent.com/kovalang-org/kova/v0.3.3/install.sh | KOVA_VERSION=0.3.3 sh
 ```
 
 `tools/kova` runs the `kova` on your `PATH` and refuses any other version; set `KOVA` to a `kova` executable, or link `.kova` to a directory holding `bin/kova`, to use that one instead. From the repository root:
@@ -42,10 +42,10 @@ tools/check-testdata.sh
 From your own Kova package:
 
 ```sh
-kova add https://github.com/kovalang-org/raft@0.1.2
+kova add https://github.com/kovalang-org/raft@0.1.3
 ```
 
-This writes `raft = { git = …, version = "0.1.2", hash = … }` under `[deps]`. To work on raft and your package side by side, add a checkout as a path dependency instead: `kova add ../raft`.
+This writes `raft = { git = …, version = "0.1.3", hash = … }` under `[deps]`. To work on raft and your package side by side, add a checkout as a path dependency instead: `kova add ../raft`.
 
 Then `import raft` gives the `RawNode` API, and `import raft::raftpb` its message types.
 
