@@ -1,3 +1,7 @@
+## raft 0.1.4
+
+Build from source with Kova 0.4.0.
+
 ## raft 0.1.3
 
 Build from source with Kova 0.3.3.
